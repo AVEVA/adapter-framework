@@ -15,6 +15,7 @@
 
 using System;
 using System.DirectoryServices.AccountManagement;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -168,17 +169,16 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
             }
         }
 
-
+        // Fail if the local group name or SID is not specified
+        var defaultPolicy = EdgeSystemHelper.GetAuthorizationDefaultPolicy(_configuration) ?? ConfigurationConstants.DefaultAuthorizationPolicy;
         if (string.IsNullOrWhiteSpace(options.LocalGroup.Name))
         {
-            return ValidateOptionsResult.Fail(
-                $"{ConfigurationConstants.KerberosLocalGroupNameKey} is required on Windows.");
+            return ValidateOptionsResult.Fail($"{string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.KerberosLocalGroupNameKey, defaultPolicy)} is required on Windows.");
         }
-
         if (string.IsNullOrWhiteSpace(options.LocalGroup.Sid))
         {
             return ValidateOptionsResult.Fail(
-                $"{ConfigurationConstants.KerberosLocalGroupSidKey} is required on Windows.");
+                $"{string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.KerberosLocalGroupSidKey, defaultPolicy)} is required on Windows.");
         }
 
         SecurityIdentifier configuredSid = null;

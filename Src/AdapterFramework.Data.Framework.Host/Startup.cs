@@ -182,14 +182,16 @@ public class Startup
         services.AddSingleton<IEdgeDataProtector>(x => x.GetRequiredService<SecretsManager>());
         services.AddSingleton<ISecretsManager>(x => x.GetRequiredService<SecretsManager>());
 
+        // Set up Authentication and Authorization
         var authenticationMode = _appSettingsConfiguration.GetValue<String>(ConfigurationConstants.AuthModeKey);
+        var defaultAuthorizationPolicy = EdgeSystemHelper.GetAuthorizationDefaultPolicy(_appSettingsConfiguration) ?? ConfigurationConstants.DefaultAuthorizationPolicy;
         AuthorizationPolicy accessAdapterPolicy = null;
 
         switch (authenticationMode)
         {
             case ConfigurationConstants.KerberosModeStr:
                 // Get info from appSettings and .env variables
-                var kerberosSection = _appSettingsConfiguration.GetSection(AccessAdapterAuthorizationOptions.KerberosSectionName);
+                var kerberosSection = _appSettingsConfiguration.GetSection(AccessAdapterAuthorizationOptions.GetKerberosSectionName(defaultAuthorizationPolicy));
 
                 // Add singletons for startup validation and authorization
                 services.AddSingleton<IValidateOptions<AccessAdapterAuthorizationOptions>,
@@ -227,18 +229,18 @@ public class Startup
                         };
                     });
 
-
                 services.AddAuthorization(options =>
                 {
                     options.AddPolicy(
-                        AdapterPolicies.AccessAdapter,
+                        defaultAuthorizationPolicy,
                         accessAdapterPolicy);
 
                     options.DefaultPolicy = accessAdapterPolicy;
+                    options.FallbackPolicy = accessAdapterPolicy;
                 });
                 break;
             default:
-                throw new InvalidOperationException("Unsupported authentication mode.");
+                throw new ArgumentException("Unsupported authentication mode.");
         }
 
         // Add System configuration controller
@@ -308,15 +310,15 @@ public class Startup
         app.UseAuthentication();
         app.UseAuthorization();
 
-        app.UseEndpoints(endpoints =>
-        {
-            endpoints.MapControllers();
-        });
-
         // Invoke UseComponent method to allow components to perform custom setup
         Services.Use(app, _sinkImplementations);
         Services.Use(app, _adapterImplementations);
         Services.Use(app, _edgeServiceImplementations);
+
+        app.UseEndpoints(endpoints =>
+        {
+            endpoints.MapControllers();
+        });
 
         RegisterSystemAdministrationActions(app.ApplicationServices.GetRequiredService<IRuntimeAdministrationRegistry>());
     }

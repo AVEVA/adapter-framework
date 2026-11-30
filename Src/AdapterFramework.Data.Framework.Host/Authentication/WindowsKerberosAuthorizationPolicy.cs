@@ -21,10 +21,6 @@ using Microsoft.AspNetCore.Authorization;
 
 namespace AdapterFramework.Data.Framework.Host.Authentication;
 
-internal static class AdapterPolicies
-{
-    public const string AccessAdapter = "AccessAdapter";
-}
 
 internal sealed class AccessAdapterRequirement
     : IAuthorizationRequirement

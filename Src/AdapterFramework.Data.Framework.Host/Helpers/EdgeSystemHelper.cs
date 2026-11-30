@@ -54,7 +54,20 @@ public static class EdgeSystemHelper
     {
         var bindAddr = configuration.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey);
 
-        return bindAddr ?? "127.0.0.1";
+        if (bindAddr == null)
+        {
+            throw new ArgumentException($"Invalid bind address '{bindAddr}' specified in appSettings file.");
+        }
+
+        return bindAddr;
+    }
+
+    internal static string GetAuthorizationDefaultPolicy(IConfiguration configuration)
+    {
+        var defaultPolicy = configuration.GetValue<string>(ConfigurationConstants.AuthorizationDefaultPolicyKey);
+
+        // may return null; defaults should be handled in calling code
+        return defaultPolicy;
     }
 
     internal static int GetMaxActiveAwaitableScopes(IConfiguration configuration)
