@@ -27,8 +27,8 @@ SPDX-License-Identifier: Apache-2.0
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="AdapterFramework.Data.Framework.EgressComponent" Version="2.1.0" />
-    <PackageReference Include="AdapterFramework.Data.Framework.Host" Version="2.1.0" />
+    <PackageReference Include="AdapterFramework.Data.Framework.EgressComponent" Version="2.1.1" />
+    <PackageReference Include="AdapterFramework.Data.Framework.Host" Version="2.1.1" />
   </ItemGroup>
 
   <ItemGroup>
