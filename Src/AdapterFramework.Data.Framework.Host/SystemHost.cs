@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -15,6 +15,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
@@ -126,10 +127,11 @@ public static class SystemHost
 
     private static IHostBuilder CreateHostBuilder(string[] args)
     {
-        Port = EdgeSystemHelper.GetPortNumber(_configuration);
-        MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
-        BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, Port);
-
+        IPAddress bindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
+        Port = EdgeSystemHelper.GetHttpsPort(_configuration);        
+        MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);        
+        BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, bindAddress.ToString(), Port);
+        
         return Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
             .ConfigureServices((_, services) =>
             {
@@ -139,16 +141,27 @@ public static class SystemHost
                 services.Configure<HostOptions>(option =>
                 {
                     option.ShutdownTimeout = TimeSpan.FromMinutes(5);
-                });
+                });                
             })
             .ConfigureWebHostDefaults(webBuilder =>
             {
                 webBuilder.UseStartup<Startup>();
-                webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
-                webBuilder.UseUrls(string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, EdgeSystemHelper.GetPortNumber(_configuration)));
+                webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);               
                 webBuilder.ConfigureKestrel(serverOptions =>
-                {
+                {   
                     serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
+
+                    var hostNames = HostNameResolver.Resolve();
+                    var serverCertificateSettings = EdgeSystemHelper.GetServerCertificateSettings(_configuration);
+                    var certRotationState = CertificateRotationState.Initialize(serverCertificateSettings, hostNames);
+
+                    serverOptions.Listen(bindAddress, Port, listenOptions =>
+                    {
+                        listenOptions.UseHttps(httpsOptions =>
+                        {
+                            httpsOptions.ServerCertificateSelector = (_, _) => certRotationState.GetCurrentServerCertificate();
+                        });
+                    });
                 });
                 webBuilder.ConfigureLogging((logging) =>
                 {
