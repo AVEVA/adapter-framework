@@ -62,14 +62,6 @@ public static class EdgeSystemHelper
         return bindAddr;
     }
 
-    internal static string GetAuthorizationDefaultPolicy(IConfiguration configuration)
-    {
-        var defaultPolicy = configuration.GetValue<string>(ConfigurationConstants.AuthorizationDefaultPolicyKey);
-
-        // may return null; defaults should be handled in calling code
-        return defaultPolicy;
-    }
-
     internal static int GetMaxActiveAwaitableScopes(IConfiguration configuration)
     {
         var maxActiveScopes = configuration.GetValue(ConfigurationConstants.MaxActiveAwaitableScopesKey, OmfAwaitableCoordinator.DefaultMaxActiveScopes);

@@ -184,14 +184,13 @@ public class Startup
 
         // Set up Authentication and Authorization
         var authenticationMode = _appSettingsConfiguration.GetValue<String>(ConfigurationConstants.AuthModeKey);
-        var defaultAuthorizationPolicy = EdgeSystemHelper.GetAuthorizationDefaultPolicy(_appSettingsConfiguration) ?? ConfigurationConstants.DefaultAuthorizationPolicy;
         AuthorizationPolicy accessAdapterPolicy = null;
 
         switch (authenticationMode)
         {
             case ConfigurationConstants.KerberosModeStr:
                 // Get info from appSettings and .env variables
-                var kerberosSection = _appSettingsConfiguration.GetSection(AccessAdapterAuthorizationOptions.GetKerberosSectionName(defaultAuthorizationPolicy));
+                var kerberosSection = _appSettingsConfiguration.GetSection(AccessAdapterAuthorizationOptions.KerberosSectionName);
 
                 // Add singletons for startup validation and authorization
                 services.AddSingleton<IValidateOptions<AccessAdapterAuthorizationOptions>,
@@ -232,7 +231,7 @@ public class Startup
                 services.AddAuthorization(options =>
                 {
                     options.AddPolicy(
-                        defaultAuthorizationPolicy,
+                        ConfigurationConstants.DefaultAuthorizationPolicy,
                         accessAdapterPolicy);
 
                     options.DefaultPolicy = accessAdapterPolicy;

@@ -17,10 +17,8 @@ namespace AdapterFramework.Data.Framework.Host.Authentication;
 
 internal sealed class AccessAdapterAuthorizationOptions
 {
-    public static string GetKerberosSectionName(string defaultAdapterPolicy)
-    {
-        return $"ApplicationSettings:Authorization:{defaultAdapterPolicy}:Kerberos";
-    }
+    public const string KerberosSectionName =
+        "ApplicationSettings:Authorization:AccessAdapter:Kerberos";
 
     public WindowsLocalGroupOptions LocalGroup { get; set; }
         = new();
