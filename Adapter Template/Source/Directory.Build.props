@@ -21,7 +21,7 @@ SPDX-License-Identifier: Apache-2.0
     <Copyright>Copyright (c) 2018-2026 AVEVA Group Limited. All rights reserved.</Copyright>
     <MajorVersion Condition="$(MajorVersion) == ''">2</MajorVersion>
     <MinorVersion Condition="$(MinorVersion) == ''">1</MinorVersion>
-    <PatchVersion Condition="$(BuildNumber) == ''">0</PatchVersion>
+    <PatchVersion Condition="$(BuildNumber) == ''">1</PatchVersion>
     <Version>$(MajorVersion).$(MinorVersion).$(PatchVersion)</Version>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
