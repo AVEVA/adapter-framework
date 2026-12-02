@@ -1,6 +1,5 @@
 ﻿using System.Security.Cryptography.X509Certificates;
 using AdapterFramework.Data.Framework.Host.Configuration;
-using Microsoft.Extensions.Logging;
 
 namespace AdapterFramework.Data.Framework.Host.Helpers;
 
@@ -11,11 +10,11 @@ public sealed class CertificateRotationState
 
     public static CertificateRotationState Initialize(ServerCertificateSettings serverCertificateSettings, HostNameSet hostNames)
     {
-        // Null ServerCertificateSettings dictates that a self-signed certificate will be generated and used.
+        // Null ServerCertificateSettings indicates that a self-signed certificate is used.
         if (serverCertificateSettings == null)
         {
             // ToDo: Implement the ManagedSelfSignedCertificateStore.
-            // return ManagedSelfSignedCertificateStore.GetLastKnownGoodOrCreate(hostNames);
+            // return ManagedSelfSignedCertificateStore.GetLastKnownGood(hostNames);
         }
 
         var state = new CertificateRotationState
