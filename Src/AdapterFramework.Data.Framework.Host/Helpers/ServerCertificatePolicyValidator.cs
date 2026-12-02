@@ -22,6 +22,12 @@ public static class ServerCertificatePolicyValidator
             return false;
         }
 
+        if (!HasSufficientKeyStrength(certificate))
+        {
+            errors.Add("Certificate does not have sufficient key strength.");
+            return false;
+        }
+
         var sanExt = certificate.Extensions.OfType<X509SubjectAlternativeNameExtension>().FirstOrDefault();
 
         if (sanExt == null)
@@ -76,6 +82,27 @@ public static class ServerCertificatePolicyValidator
         }
 
         return true;
+    }
+
+    public static bool HasSufficientKeyStrength(X509Certificate2 certificate, int minRsaBits = 2048, int minEcdsaBits = 256)
+    {   
+        using (var rsa = certificate.GetRSAPublicKey())
+        {
+            if (rsa is not null)
+            {
+                return rsa.KeySize >= minRsaBits;
+            }   
+        }
+
+        using (var ecdsa = certificate.GetECDsaPublicKey())
+        {
+            if (ecdsa is not null)
+            {
+                return ecdsa.KeySize >= minEcdsaBits;
+            }                
+        }
+
+        return false;
     }
 
     public static bool SanMatch(HostNameSet hostNames, IEnumerable<string> dnsNames)
