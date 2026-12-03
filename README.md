@@ -83,5 +83,6 @@ Version: 2.1.0
 
 -----------------------------------------------------------
 
+- [Scoped writes](docs/acceptance-api/ScopedWrites.md) - How to use awaitable scopes (the acceptance API) to wait for endpoint acceptance of OMF 2.0 writes.
 - [CONTRIBUTING.md](CONTRIBUTING.md) - How to contribute changes, tests, and documentation.
 - [SECURITY.md](SECURITY.md) - How to report suspected vulnerabilities responsibly.
