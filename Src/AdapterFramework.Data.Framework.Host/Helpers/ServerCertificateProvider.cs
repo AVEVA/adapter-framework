@@ -87,7 +87,6 @@ public static class ServerCertificateProvider
             return null;
         }
 
-        var found = matches[0];
-        return X509CertificateLoader.LoadPkcs12(found.Export(X509ContentType.Pkcs12), password: null, keyStorageFlags: X509KeyStorageFlags.EphemeralKeySet);        
+        return matches[0];        
     }
 }
