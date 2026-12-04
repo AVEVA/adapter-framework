@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -48,6 +48,18 @@ public static class EdgeSystemHelper
         }
 
         return portNumber;
+    }
+
+    internal static string GetBindAddress(IConfiguration configuration)
+    {
+        var bindAddr = configuration.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey);
+
+        if (string.IsNullOrWhiteSpace(bindAddr))
+        {
+            throw new ArgumentException($"Bind address '{bindAddr}' is not defined in appSettings file.");
+        }
+
+        return bindAddr;
     }
 
     internal static int GetMaxActiveAwaitableScopes(IConfiguration configuration)
