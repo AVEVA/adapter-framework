@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -15,6 +15,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
@@ -126,9 +127,23 @@ public static class SystemHost
 
     private static IHostBuilder CreateHostBuilder(string[] args)
     {
-        Port = EdgeSystemHelper.GetPortNumber(_configuration);
-        MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
-        BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, Port);
+        IPAddress bindAddress = null;
+        HostNameSet hostNames = null;
+        try
+        {
+            bindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
+            Port = EdgeSystemHelper.GetHttpsPort(_configuration);
+            MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
+
+            hostNames = HostNameResolver.Resolve();
+            BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, hostNames.FQDN ?? hostNames.ShortName, Port);
+        }
+        catch (Exception e)
+        {
+            var configProvider = new JsonConfigurationProvider(SystemHost.ApplicationDataDirectory);
+            new LogManager(configProvider).GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName).LogCritical(e, "Critical error occurred while initializing the host.");
+            throw;
+        }
 
         return Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
             .ConfigureServices((_, services) =>
@@ -139,17 +154,12 @@ public static class SystemHost
                 services.Configure<HostOptions>(option =>
                 {
                     option.ShutdownTimeout = TimeSpan.FromMinutes(5);
-                });
+                });                
             })
             .ConfigureWebHostDefaults(webBuilder =>
             {
                 webBuilder.UseStartup<Startup>();
                 webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
-                webBuilder.UseUrls(string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, EdgeSystemHelper.GetPortNumber(_configuration)));
-                webBuilder.ConfigureKestrel(serverOptions =>
-                {
-                    serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
-                });
                 webBuilder.ConfigureLogging((logging) =>
                 {
                     logging.ClearProviders();
@@ -161,6 +171,21 @@ public static class SystemHost
                     _aspNetLogger = new DataFrameworkLogger(AspNetLogSourceName, loggerConfiguration, _loggingDirectoryPath);
                     logging.AddProvider(new EdpAspNetLoggingProvider(_aspNetLogger));
                 });
+                webBuilder.ConfigureKestrel(serverOptions =>
+                {
+                    serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
+                    
+                    var serverCertificateSettings = EdgeSystemHelper.GetServerCertificateSettings(_configuration);
+                    var certRotationState = CertificateRotationState.Initialize(serverCertificateSettings, hostNames, _aspNetLogger);
+
+                    serverOptions.Listen(bindAddress, Port, listenOptions =>
+                    {
+                        listenOptions.UseHttps(httpsOptions =>
+                        {
+                            httpsOptions.ServerCertificateSelector = (_, _) => certRotationState.GetCurrentServerCertificate();
+                        });
+                    });
+                });                
             });
     }
 
