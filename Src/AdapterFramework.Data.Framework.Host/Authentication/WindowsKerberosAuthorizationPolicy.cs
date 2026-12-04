@@ -42,7 +42,7 @@ internal sealed class AccessAdapterAuthorizationHandler
         AuthorizationHandlerContext context,
         AccessAdapterRequirement requirement)
     {
-        var identity = context.User.Identity;
+        var identity = context.User?.Identity;
         if (identity?.IsAuthenticated != true)
         {
             return Task.CompletedTask;

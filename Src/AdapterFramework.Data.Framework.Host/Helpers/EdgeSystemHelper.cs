@@ -54,9 +54,9 @@ public static class EdgeSystemHelper
     {
         var bindAddr = configuration.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey);
 
-        if (bindAddr == null)
+        if (string.IsNullOrWhiteSpace(bindAddr))
         {
-            throw new ArgumentException($"Invalid bind address '{bindAddr}' specified in appSettings file.");
+            throw new ArgumentException($"Bind address '{bindAddr}' is not defined in appSettings file.");
         }
 
         return bindAddr;

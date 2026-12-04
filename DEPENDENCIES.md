@@ -13,6 +13,7 @@ Information on which specific dependencies are required are presented to you whi
 | coverlet.msbuild 6.0.4<br>(c) 2018 Toni Solarin-Sodara | MIT License | [http://github.com/tonerdo/coverlet](http://github.com/tonerdo/coverlet) |
 | Crc32 for .NET 1.2.0<br>Copyright by Force 2016-2017 | MIT License | |
 | Json.NET 13.0.3<br>Copyright (c) 2022 James Newton-King | MIT License | [https://github.com/JamesNK/Newtonsoft.Json](https://github.com/JamesNK/Newtonsoft.Json) |
+| Microsoft.AspNetCore.Authentication.Negotiate 10.0.15<br>© Microsoft Corporation. All rights reserved. | MIT License | |
 | Microsoft.AspNetCore.Cryptography.Internal 10.0.15<br>© Microsoft Corporation. All rights reserved. | MIT License | |
 | Microsoft.AspNetCore.DataProtection 10.0.15<br>© Microsoft Corporation. All rights reserved. | MIT License | |
 | Microsoft.AspNetCore.DataProtection.Abstractions 10.0.15<br>© Microsoft Corporation. All rights reserved. | MIT License | |
@@ -64,6 +65,7 @@ Information on which specific dependencies are required are presented to you whi
 | Serilog.Sinks.Console 6.1.1<br>Copyright © Serilog Contributors - Provided under the Apache License, Version 2.0. | Apache License 2.0 | |
 | Serilog.Sinks.File 7.0.0<br>Copyright © 2016 Serilog Contributors - Provided under the Apache License, Version 2.0. | Apache License 2.0 | [https://www.nuget.org/packages/Serilog.Sinks.File](https://www.nuget.org/packages/Serilog.Sinks.File) |
 | System.Diagnostics.EventLog 10.0.15<br>© Microsoft Corporation. All rights reserved. | MIT License | [https://dot.net/](https://dot.net/) |
+| System.DirectoryServices.AccountManagement 10.0.15<br>© Microsoft Corporation. All rights reserved. | MIT License | [https://www.nuget.org/packages/System.DirectoryServices.AccountManagement](https://www.nuget.org/packages/System.DirectoryServices.AccountManagement) |
 | System.IO.Hashing 10.0.15<br>© Microsoft Corporation. All rights reserved. | MIT License | [https://dot.net/](https://dot.net/) |
 | System.Security.Cryptography.Pkcs 10.0.15<br>© Microsoft Corporation. All rights reserved. | MIT License | |
 | System.Security.Cryptography.Xml 10.0.15<br>© Microsoft Corporation. All rights reserved. | MIT License | [https://dot.net/](https://dot.net/) |

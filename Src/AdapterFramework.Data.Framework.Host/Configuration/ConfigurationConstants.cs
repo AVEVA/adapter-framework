@@ -25,6 +25,7 @@ internal static class ConfigurationConstants
     internal const string DefaultAuthorizationPolicy = "AccessAdapter";
     internal const string KerberosLocalGroupNameKey = $"ApplicationSettings:Authorization:{DefaultAuthorizationPolicy}:Kerberos:LocalGroup:Name";
     internal const string KerberosLocalGroupSidKey = $"ApplicationSettings:Authorization:{DefaultAuthorizationPolicy}:Kerberos:LocalGroup:Sid";
+    internal const string LoopbackBindAddr = "127.0.0.1";
     internal const string DefaultAppSettingsFileName = "appsettings.json";
     internal const string AppSettingsFileTemplate = "appsettings.{0}.json";
     internal const string DefaultInstanceId = "1";
@@ -35,6 +36,7 @@ internal static class ConfigurationConstants
     internal const string KerberosLocalGroupParameter = "--kerberoslocalgroup:";
     internal const string KerberosLocalGroupSidParameter = "--kerberoslocalgroupsid:";
     internal const string KerberosModeStr = "Kerberos";
+    internal const string NoneModeStr = "None";
     internal const string BaseUri = "http://{0}:{1}";
 
     internal const int MinPortNumber = 1024;

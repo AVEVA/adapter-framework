@@ -38,6 +38,7 @@ using AdapterFramework.Data.Framework.Messages.Awaitable;
 using IConfigurationProvider = AdapterFramework.Data.Framework.Abstractions.Configuration.IConfigurationProvider;
 
 [assembly: InternalsVisibleTo("AdapterFramework.Data.Framework.Host.Tests")]
+[assembly: InternalsVisibleTo("DynamicProxyGenAssembly2")]
 namespace AdapterFramework.Data.Framework.Host;
 
 public static class SystemHost
@@ -119,7 +120,8 @@ public static class SystemHost
         {
             if (ex is OptionsValidationException)
             {
-                _aspNetLogger?.LogCritical(ex.InnerException, "Adapter startup option validation failed. The adapter is shutting down.");
+                Environment.ExitCode = 1;
+                _aspNetLogger?.LogCritical(ex, "Adapter startup option validation failed. The adapter is shutting down.");
                 return;
             }
 
@@ -140,9 +142,14 @@ public static class SystemHost
         Dictionary<string, string> kerberosConfigurationOverrides)
     {
         Port = EdgeSystemHelper.GetPortNumber(_configuration);
+
+        HostHelper.TryResolveHostNameWindows(_aspNetLogger, out string hostName);
+
+        // Base address is 127.0.0.1 if loopback and hostname if available and non-loopback or wildcard (ex. 0.0.0.0) for accessibility
         var bindAddr = EdgeSystemHelper.GetBindAddress(_configuration);
+        var baseAddr = (HostHelper.IsValidHostName(hostName) && !HostHelper.IsLoopback(bindAddr)) ? hostName : ConfigurationConstants.LoopbackBindAddr;
         MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
-        BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, bindAddr, Port);
+        BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, baseAddr, Port);
 
         return Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
             .ConfigureServices((_, services) =>
@@ -157,6 +164,7 @@ public static class SystemHost
             })
             .ConfigureAppConfiguration((_, configurationBuilder) =>
             {
+                configurationBuilder.AddConfiguration(_configuration);
                 configurationBuilder.AddInMemoryCollection(kerberosConfigurationOverrides);
             })
             .ConfigureWebHostDefaults(webBuilder =>

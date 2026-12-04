@@ -82,6 +82,7 @@ public class Startup
     private IEnumerable<Type> _sinkImplementations;
     private IEnumerable<Type> _adapterImplementations;
     private IEnumerable<Type> _edgeServiceImplementations;
+    private bool _authenticationEnabled = true;
 
     #endregion
 
@@ -205,10 +206,8 @@ public class Startup
                 .Bind(kerberosSection)
                 .ValidateOnStart();
 
-                accessAdapterPolicy = new AuthorizationPolicyBuilder()
-                    .RequireAuthenticatedUser()
-                    .AddRequirements(new AccessAdapterRequirement())
-                    .Build();
+                accessAdapterPolicy = CreateAccessAdapterPolicy();
+                _authenticationEnabled = true;
 
                 // Add authentication and authorization middleware
                 services
@@ -238,6 +237,17 @@ public class Startup
                     options.FallbackPolicy = accessAdapterPolicy;
                 });
                 break;
+            case ConfigurationConstants.NoneModeStr or null:
+                var bindAddr = EdgeSystemHelper.GetBindAddress(_appSettingsConfiguration);
+                if (!HostHelper.IsLoopback(bindAddr))
+                {
+                    throw new ArgumentException("\"None\" authentication mode is only supported on loopback-only binds. Please add an authentication method or update your bind address.");
+                }
+                else
+                {
+                    _authenticationEnabled = false;
+                }
+                break;
             default:
                 throw new ArgumentException("Unsupported authentication mode.");
         }
@@ -245,7 +255,10 @@ public class Startup
         // Add System configuration controller
         var mvcBuilder = services.AddMvc(options =>
         {
-            options.Filters.Add(new AuthorizeFilter(accessAdapterPolicy));
+            if (accessAdapterPolicy != null)
+            {
+                options.Filters.Add(new AuthorizeFilter(accessAdapterPolicy));
+            }
         });
         mvcBuilder.AddApplicationPart(typeof(SystemConfigurationController).Assembly);
         mvcBuilder.AddJsonOptions(options =>
@@ -294,6 +307,14 @@ public class Startup
         services.AddHostedService<HostedComponentsService>();
     }
 
+    internal static AuthorizationPolicy CreateAccessAdapterPolicy()
+    {
+        return new AuthorizationPolicyBuilder()
+            .RequireAuthenticatedUser()
+            .AddRequirements(new AccessAdapterRequirement())
+            .Build();
+    }
+
     // This method gets called by the runtime. Use this method to configure the HTTP request pipeline.
     public void Configure(IApplicationBuilder app)
     {
@@ -306,8 +327,11 @@ public class Startup
         app.UseCors();
 
         app.UseRouting();
-        app.UseAuthentication();
-        app.UseAuthorization();
+        if (_authenticationEnabled)
+        {
+            app.UseAuthentication();
+            app.UseAuthorization();
+        }
 
         // Invoke UseComponent method to allow components to perform custom setup
         Services.Use(app, _sinkImplementations);
