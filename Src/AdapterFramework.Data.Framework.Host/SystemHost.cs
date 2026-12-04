@@ -127,11 +127,24 @@ public static class SystemHost
 
     private static IHostBuilder CreateHostBuilder(string[] args)
     {
-        IPAddress bindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
-        Port = EdgeSystemHelper.GetHttpsPort(_configuration);        
-        MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);        
-        BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, bindAddress.ToString(), Port);
-        
+        IPAddress bindAddress = null;
+        HostNameSet hostNames = null;
+        try
+        {
+            bindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
+            Port = EdgeSystemHelper.GetHttpsPort(_configuration);
+            MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
+
+            hostNames = HostNameResolver.Resolve();
+            BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, hostNames.FQDN ?? hostNames.ShortName, Port);
+        }
+        catch (Exception e)
+        {
+            var configProvider = new JsonConfigurationProvider(SystemHost.ApplicationDataDirectory);
+            new LogManager(configProvider).GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName).LogCritical(e, "Critical error occurred while initializing the host.");
+            throw;
+        }
+
         return Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
             .ConfigureServices((_, services) =>
             {
@@ -146,23 +159,7 @@ public static class SystemHost
             .ConfigureWebHostDefaults(webBuilder =>
             {
                 webBuilder.UseStartup<Startup>();
-                webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);               
-                webBuilder.ConfigureKestrel(serverOptions =>
-                {   
-                    serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
-
-                    var hostNames = HostNameResolver.Resolve();
-                    var serverCertificateSettings = EdgeSystemHelper.GetServerCertificateSettings(_configuration);
-                    var certRotationState = CertificateRotationState.Initialize(serverCertificateSettings, hostNames);
-
-                    serverOptions.Listen(bindAddress, Port, listenOptions =>
-                    {
-                        listenOptions.UseHttps(httpsOptions =>
-                        {
-                            httpsOptions.ServerCertificateSelector = (_, _) => certRotationState.GetCurrentServerCertificate();
-                        });
-                    });
-                });
+                webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
                 webBuilder.ConfigureLogging((logging) =>
                 {
                     logging.ClearProviders();
@@ -174,6 +171,21 @@ public static class SystemHost
                     _aspNetLogger = new DataFrameworkLogger(AspNetLogSourceName, loggerConfiguration, _loggingDirectoryPath);
                     logging.AddProvider(new EdpAspNetLoggingProvider(_aspNetLogger));
                 });
+                webBuilder.ConfigureKestrel(serverOptions =>
+                {
+                    serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
+                    
+                    var serverCertificateSettings = EdgeSystemHelper.GetServerCertificateSettings(_configuration);
+                    var certRotationState = CertificateRotationState.Initialize(serverCertificateSettings, hostNames, _aspNetLogger);
+
+                    serverOptions.Listen(bindAddress, Port, listenOptions =>
+                    {
+                        listenOptions.UseHttps(httpsOptions =>
+                        {
+                            httpsOptions.ServerCertificateSelector = (_, _) => certRotationState.GetCurrentServerCertificate();
+                        });
+                    });
+                });                
             });
     }
 

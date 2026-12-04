@@ -2,7 +2,7 @@
 
 public enum CertificateValidationMode
 {  
-    AllowExpiredOrRevoked,
+    AllowExpiredAndRevoked,
     Strict,
 }
 

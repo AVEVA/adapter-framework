@@ -1,13 +1,29 @@
-﻿using System;
+﻿// Copyright 2018-2026 AVEVA Group Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// SPDX-License-Identifier: Apache-2.0
+using System;
 using System.Collections.Generic;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using AdapterFramework.Data.Framework.Host.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace AdapterFramework.Data.Framework.Host.Helpers;
 
-public static class ServerCertificateProvider
+internal static class ServerCertificateProvider
 {
-    public static X509Certificate2 Resolve(ServerCertificateSettings settings, HostNameSet hostNames)
+    public static X509Certificate2 Resolve(ServerCertificateSettings settings, HostNameSet hostNames, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(hostNames);
@@ -25,8 +41,12 @@ public static class ServerCertificateProvider
         {
             if (customerCert is not null)
             {                
-                if (ServerCertificatePolicyValidator.ValidateRuntime(customerCert, hostNames, settings.ValidationMode, out List<string> errors))
+                if (ServerCertificatePolicyValidator.ValidateRuntime(customerCert, hostNames, settings.ValidationMode, out List<string> errors, out List<string> warnings))
                 {
+                    if (warnings.Count > 0)
+                    {
+                        logger.LogWarning("Server certificate is valid but has warnings: {Warnings}", string.Join(Environment.NewLine, warnings));
+                    }                    
                     return customerCert;
                 }
                 else
@@ -57,7 +77,7 @@ public static class ServerCertificateProvider
 
         try
         {
-            return X509CertificateLoader.LoadPkcs12(pemCert.Export(X509ContentType.Pkcs12), password: null, X509KeyStorageFlags.EphemeralKeySet);
+            return X509CertificateLoader.LoadPkcs12(pemCert.Export(X509ContentType.Pkcs12), password: null);
         }
         finally
         {
@@ -80,7 +100,7 @@ public static class ServerCertificateProvider
         using var store = new X509Store(storeName, storeLocation);
         store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
 
-        X509Certificate2Collection matches = store.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, validOnly: false);
+        X509Certificate2Collection matches = store.Certificates.Find(X509FindType.FindByThumbprint, NormalizeThumbprint(thumbprint), validOnly: false);
 
         if (matches.Count == 0)
         {
@@ -88,5 +108,25 @@ public static class ServerCertificateProvider
         }
 
         return matches[0];        
+    }
+
+    private static string NormalizeThumbprint(string thumbprint)
+    {
+        if (string.IsNullOrEmpty(thumbprint))
+        {
+            return null;
+        }
+
+        var sb = new StringBuilder(thumbprint.Length);
+
+        foreach (char c in thumbprint)
+        {
+            if (Uri.IsHexDigit(c))
+            {
+                sb.Append(char.ToUpperInvariant(c));
+            }
+        }
+
+        return sb.ToString();
     }
 }

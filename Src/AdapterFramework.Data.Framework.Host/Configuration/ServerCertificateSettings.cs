@@ -8,13 +8,13 @@ public sealed class ServerCertificateSettings
 
     public string Thumbprint { get; set; }
 
-    public StoreName StoreName { get; set; }
+    public StoreName StoreName { get; set; } = StoreName.My;
 
-    public StoreLocation StoreLocation { get; set; }
+    public StoreLocation StoreLocation { get; set; } = StoreLocation.LocalMachine;
 
     public string Path { get; set; }
 
     public string KeyPath { get; set; }
 
-    public CertificateValidationMode ValidationMode { get; set; } = CertificateValidationMode.AllowExpiredOrRevoked;
+    public CertificateValidationMode ValidationMode { get; set; } = CertificateValidationMode.AllowExpiredAndRevoked;
 }
