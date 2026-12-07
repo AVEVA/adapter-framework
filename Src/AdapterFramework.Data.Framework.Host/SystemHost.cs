@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -16,9 +16,11 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -31,6 +33,7 @@ using AdapterFramework.Data.Framework.ConfigurationProvider;
 using AdapterFramework.Data.Framework.Extensions;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Helpers;
+using AdapterFramework.Data.Framework.Host.Https;
 using AdapterFramework.Data.Framework.Logger;
 using AdapterFramework.Data.Framework.Messages.Awaitable;
 using IConfigurationProvider = AdapterFramework.Data.Framework.Abstractions.Configuration.IConfigurationProvider;
@@ -46,6 +49,7 @@ public static class SystemHost
     private static IConfiguration _configuration;
     private static string _loggingDirectoryPath;
     private static ILogger _aspNetLogger;
+    private static HttpsServerCertificateRuntimeState _httpsServerCertificateRuntimeState;
 
     public static bool EnforceBetaTimeout { get; private set; }
 
@@ -86,6 +90,9 @@ public static class SystemHost
 
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
+        _aspNetLogger ??= new DataFrameworkLogger(AspNetLogSourceName, new LoggerConfiguration() { LogLevel = LogLevel.Warning }, _loggingDirectoryPath);
+        _httpsServerCertificateRuntimeState = new HttpsServerCertificateRuntimeState(_configuration, _aspNetLogger);
+        _httpsServerCertificateRuntimeState.Start();
 
         var hostBuilder = CreateHostBuilder(args);
         try
@@ -145,10 +152,16 @@ public static class SystemHost
             {
                 webBuilder.UseStartup<Startup>();
                 webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
-                webBuilder.UseUrls(string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, EdgeSystemHelper.GetPortNumber(_configuration)));
                 webBuilder.ConfigureKestrel(serverOptions =>
                 {
                     serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
+                    serverOptions.ListenLocalhost(EdgeSystemHelper.GetPortNumber(_configuration), listenOptions =>
+                    {
+                        listenOptions.UseHttps(new HttpsConnectionAdapterOptions
+                        {
+                            ServerCertificateSelector = static (_, _) => GetServerCertificate(),
+                        });
+                    });
                 });
                 webBuilder.ConfigureLogging((logging) =>
                 {
@@ -162,6 +175,11 @@ public static class SystemHost
                     logging.AddProvider(new EdpAspNetLoggingProvider(_aspNetLogger));
                 });
             });
+    }
+
+    private static X509Certificate2 GetServerCertificate()
+    {
+        return _httpsServerCertificateRuntimeState?.GetActiveCertificate();
     }
 
     private static string GetLoggingDirectoryPath(IConfigurationProvider configurationProvider)

@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -20,6 +20,15 @@ internal static class ConfigurationConstants
     internal const string ApplicationPortKey = "ApplicationSettings:Port";
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
+    internal const string HttpsConfigurationSection = "ApplicationSettings:Https";
+    internal const string HttpsServerCertificateSection = "ApplicationSettings:Https:ServerCertificate";
+    internal const string HttpsServerCertificateSelectorKey = "ApplicationSettings:Https:ServerCertificate:Selector";
+    internal const string HttpsServerCertificateThumbprintKey = "ApplicationSettings:Https:ServerCertificate:Thumbprint";
+    internal const string HttpsServerCertificatePathKey = "ApplicationSettings:Https:ServerCertificate:Path";
+    internal const string HttpsServerCertificatePasswordKey = "ApplicationSettings:Https:ServerCertificate:Password";
+    internal const string HttpsServerCertificateStoreNameKey = "ApplicationSettings:Https:ServerCertificate:StoreName";
+    internal const string HttpsServerCertificateStoreLocationKey = "ApplicationSettings:Https:ServerCertificate:StoreLocation";
+    internal const string HttpsServerCertificateValidationModeKey = "ApplicationSettings:Https:ServerCertificate:ValidationMode";
     internal const string DefaultAppSettingsFileName = "appsettings.json";
     internal const string AppSettingsFileTemplate = "appsettings.{0}.json";
     internal const string DefaultInstanceId = "1";
@@ -28,7 +37,7 @@ internal static class ConfigurationConstants
     internal const string DeviceNameParameter = "--devicename:";
     internal const string InstanceParameter = "--instance:";
 
-    internal const string BaseUri = "http://127.0.0.1:{0}";
+    internal const string BaseUri = "https://127.0.0.1:{0}";
 
     internal const int MinPortNumber = 1024;
     internal const int MaxPortNumber = 49151;
