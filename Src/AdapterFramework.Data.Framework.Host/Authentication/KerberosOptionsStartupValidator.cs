@@ -42,10 +42,7 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
         : this(
             systemLogger,
             configuration,
-            OperatingSystem.IsWindows,
-            OperatingSystem.IsWindows() ? FindLocalGroup : null,
-            GetDomainJoinStatus,
-            ResolveHostName)
+            isWindows: null)
     {
     }
 
@@ -135,13 +132,13 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
         }
 
         // Fail if the local group name or SID is not specified
-        if (string.IsNullOrWhiteSpace(options.LocalGroup.Name))
+        if (string.IsNullOrWhiteSpace(options.Kerberos.LocalGroup.Name))
         {
-            return ValidateOptionsResult.Fail($"{ConfigurationConstants.KerberosLocalGroupNameKey} is required on Windows.");
+            return FailValidation($"{ConfigurationConstants.KerberosLocalGroupNameKey} is required on Windows.");
         }
-        if (string.IsNullOrWhiteSpace(options.LocalGroup.Sid))
+        if (string.IsNullOrWhiteSpace(options.Kerberos.LocalGroup.Sid))
         {
-            return ValidateOptionsResult.Fail(
+            return FailValidation(
                 $"{ConfigurationConstants.KerberosLocalGroupSidKey} is required on Windows.");
         }
 
@@ -151,55 +148,55 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
 
         try
         {
-            configuredSid = new SecurityIdentifier(options.LocalGroup.Sid);
+            configuredSid = new SecurityIdentifier(options.Kerberos.LocalGroup.Sid);
         }
 
         catch (ArgumentException ex)
         {
-            return ValidateOptionsResult.Fail(
+            return FailValidation(
                 $"The configured SID is invalid: " + ex.Message);
         }
 
         try
         {
-            var localGroup = _localGroupLookup(options.LocalGroup.Name);
+            var localGroup = _localGroupLookup(options.Kerberos.LocalGroup.Name);
 
             if (localGroup == null)
             {
-                return ValidateOptionsResult.Fail(
+                return FailValidation(
                     $"The Windows local security group " +
-                    $"'{options.LocalGroup.Name}' does not exist.");
+                    $"'{options.Kerberos.LocalGroup.Name}' does not exist.");
             }
             else if (localGroup.Sid == null)
             {
-                return ValidateOptionsResult.Fail(
+                return FailValidation(
                     $"The Windows local security group " +
-                    $"'{options.LocalGroup.Name}' has no SID.");
+                    $"'{options.Kerberos.LocalGroup.Name}' has no SID.");
             }
             else if (configuredSid == null || !configuredSid.Equals(localGroup.Sid))
             {
-                return ValidateOptionsResult.Fail(
+                return FailValidation(
                     $"The Windows local security group " +
-                    $"'{options.LocalGroup.Name}' SID does not match the configured SID.");
+                    $"'{options.Kerberos.LocalGroup.Name}' SID does not match the configured SID.");
             }
 
-            if (!localGroup.HasMembers)
+            if (localGroup?.HasMembers is false)
             {
                 _systemLogger.LogError("The Windows security group " +
-                   "{OptionsLocalGroupName} has no members. All Kerberos requests will be denied until members are added.", options.LocalGroup.Name);
+                   "{OptionsLocalGroupName} has no members. All Kerberos requests will be denied until members are added.", options.Kerberos.LocalGroup.Name);
             }
         }
         catch (PrincipalException ex)
         {
-            return ValidateOptionsResult.Fail(
+            return FailValidation(
                 $"Unable to validate Windows security group " +
-                $"'{options.LocalGroup.Name}': {ex.Message}");
+                $"'{options.Kerberos.LocalGroup.Name}': {ex.Message}");
         }
         catch (UnauthorizedAccessException ex)
         {
-            return ValidateOptionsResult.Fail(
+            return FailValidation(
                 $"Access was denied while validating Windows " +
-                $"security group '{options.LocalGroup.Name}': " +
+                $"security group '{options.Kerberos.LocalGroup.Name}': " +
                 ex.Message);
         }
 #pragma warning restore CA1416
@@ -233,7 +230,7 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
     }
 
     [SupportedOSPlatform("windows")]
-    private static WindowsLocalGroupDetails FindLocalGroup(string name)
+    private WindowsLocalGroupDetails FindLocalGroup(string name)
     {
         using var localContext = new PrincipalContext(ContextType.Machine);
         using var localGroup = GroupPrincipal.FindByIdentity(
@@ -241,17 +238,37 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
             IdentityType.Name,
             name);
 
-        return localGroup == null
-            ? null
-            : new WindowsLocalGroupDetails(
-                localGroup.Sid,
-                localGroup.Members.Count > 0);
+        if (localGroup == null)
+        {
+            return null;
+        }
+
+        var sid = localGroup.Sid;
+        try
+        {
+            return new WindowsLocalGroupDetails(
+                    sid,
+                    localGroup.Members.Count > 0);
+        }
+        catch (PrincipalException)
+        {
+            _systemLogger.LogWarning("Windows local security group {LocalGroupName} member count could not be determined. Startup will continue.", name);
+            return new WindowsLocalGroupDetails(
+                    sid,
+                    null);
+        }
+    }
+
+    private ValidateOptionsResult FailValidation(string message)
+    {
+        _systemLogger.LogCritical("Kerberos startup validation failed: {Reason}", message);
+        return ValidateOptionsResult.Fail(message);
     }
 }
 
 internal sealed class WindowsLocalGroupDetails
 {
-    public WindowsLocalGroupDetails(SecurityIdentifier sid, bool hasMembers)
+    public WindowsLocalGroupDetails(SecurityIdentifier sid, bool? hasMembers)
     {
         Sid = sid;
         HasMembers = hasMembers;
@@ -259,5 +276,5 @@ internal sealed class WindowsLocalGroupDetails
 
     public SecurityIdentifier Sid { get; }
 
-    public bool HasMembers { get; }
+    public bool? HasMembers { get; }
 }

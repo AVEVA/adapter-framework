@@ -156,14 +156,34 @@ public class CommandLineArgumentHelper_Tests : IDisposable
 
             var configuration = CommandLineArgumentHelper.CreateConfiguration(
                 arguments,
-                out var error,
-                out var kerberosOverrides);
+                out var error);
 
             Assert.Null(error);
-            Assert.Equal("AVEVA Adapter API Users", kerberosOverrides[ConfigurationConstants.KerberosLocalGroupNameKey]);
-            Assert.Equal("S-1-5-21-123", kerberosOverrides[ConfigurationConstants.KerberosLocalGroupSidKey]);
             Assert.Equal("AVEVA Adapter API Users", configuration[ConfigurationConstants.KerberosLocalGroupNameKey]);
             Assert.Equal("S-1-5-21-123", configuration[ConfigurationConstants.KerberosLocalGroupSidKey]);
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("--kerberoslocalgroup:")]
+    [InlineData("--kerberoslocalgroup:   ")]
+    [InlineData("--kerberoslocalgroupsid:")]
+    internal void CreateConfiguration_EmptyKerberosArgument_ReturnsError(string argument)
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            File.WriteAllText(appSettingsFilePath, "{\"ApplicationSettings\":{}}");
+            var configuration = CommandLineArgumentHelper.CreateConfiguration(new[] { argument }, out var error);
+            Assert.Null(configuration);
+            Assert.Contains("Invalid input provided for startup argument", error, StringComparison.Ordinal);
         }
         finally
         {

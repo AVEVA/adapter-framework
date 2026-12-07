@@ -15,6 +15,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using AdapterFramework.Data.Framework.Abstractions.Constants;
@@ -50,16 +52,43 @@ public static class EdgeSystemHelper
         return portNumber;
     }
 
-    internal static string GetBindAddress(IConfiguration configuration)
+    internal static IPAddress GetBindAddress(IConfiguration configuration)
     {
-        var bindAddr = configuration.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey);
+        var bindAddress = configuration.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey);
 
-        if (string.IsNullOrWhiteSpace(bindAddr))
+        if (string.IsNullOrWhiteSpace(bindAddress))
         {
-            throw new ArgumentException($"Bind address '{bindAddr}' is not defined in appSettings file.");
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} is not configured.");
         }
 
-        return bindAddr;
+        bindAddress = bindAddress.Trim();
+
+        if (!IPAddress.TryParse(bindAddress, out IPAddress? ip))
+        {
+            IPAddress[] resolvedAddresses = null;
+            try
+            {
+                resolvedAddresses = Dns.GetHostAddresses(bindAddress, AddressFamily.InterNetwork);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' is not a valid IP address and could not be resolved as a hostname.", ex);
+            }
+
+            if (resolvedAddresses == null || resolvedAddresses.Length == 0)
+            {
+                throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to no IPv4 addresses.");
+            }
+
+            return resolvedAddresses[0];
+        }
+
+        if (ip.AddressFamily != AddressFamily.InterNetwork)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' must be an IPv4 address.");
+        }
+
+        return ip;
     }
 
     internal static int GetMaxActiveAwaitableScopes(IConfiguration configuration)

@@ -79,8 +79,7 @@ public static class SystemHost
 
         _configuration = CommandLineArgumentHelper.CreateConfiguration(
             args,
-            out var configErrorMessage,
-            out var kerberosConfigurationOverrides);
+            out var configErrorMessage);
         if (_configuration == null)
         {
             Console.WriteLine(configErrorMessage);
@@ -93,7 +92,7 @@ public static class SystemHost
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
 
-        var hostBuilder = CreateHostBuilder(args, kerberosConfigurationOverrides);
+        var hostBuilder = CreateHostBuilder(args);
         try
         {
             switch (Environment.OSVersion.Platform)
@@ -116,15 +115,14 @@ public static class SystemHost
                     break;
             }
         }
+        catch (Exception ex) when (ex is OptionsValidationException or ApplicationSettingsException)
+        {
+            Environment.ExitCode = 1;
+            _aspNetLogger?.LogCritical(ex, "Adapter startup configuration is invalid. The adapter is shutting down.");
+            return;
+        }
         catch (Exception ex)
         {
-            if (ex is OptionsValidationException)
-            {
-                Environment.ExitCode = 1;
-                _aspNetLogger?.LogCritical(ex, "Adapter startup option validation failed. The adapter is shutting down.");
-                return;
-            }
-
             if (ex.InnerException is AddressInUseException)
             {
                 // We don't want to restart in this case, so the exception is only logged.
@@ -137,13 +135,21 @@ public static class SystemHost
         }
     }
 
-    private static IHostBuilder CreateHostBuilder(
-        string[] args,
-        Dictionary<string, string> kerberosConfigurationOverrides)
+    private static IHostBuilder CreateHostBuilder(string[] args)
     {
         Port = EdgeSystemHelper.GetPortNumber(_configuration);
 
         HostHelper.TryResolveHostNameWindows(_aspNetLogger, out string hostName);
+
+        // If bind address is not set and authentication mode is None, default to loopback address
+        var authMode = _configuration.GetValue<string>(ConfigurationConstants.AuthModeKey);
+        ConfigurationConstants.AuthModeEnum? authModeEnum =
+            Enum.TryParse(authMode, true, out ConfigurationConstants.AuthModeEnum parsed) ? parsed : null;
+        if ((authModeEnum is null || authModeEnum == ConfigurationConstants.AuthModeEnum.None) &&
+            string.IsNullOrWhiteSpace(_configuration[ConfigurationConstants.ApplicationBindAddressKey]))
+        {
+            _configuration[ConfigurationConstants.ApplicationBindAddressKey] = ConfigurationConstants.LoopbackBindAddr;
+        }
 
         // Base address is 127.0.0.1 if loopback and hostname if available and non-loopback or wildcard (ex. 0.0.0.0) for accessibility
         var bindAddr = EdgeSystemHelper.GetBindAddress(_configuration);
@@ -164,8 +170,9 @@ public static class SystemHost
             })
             .ConfigureAppConfiguration((_, configurationBuilder) =>
             {
+                // Single source of truth: appsettings(.<instance>).json + startup arguments, as resolved before host creation.
+                configurationBuilder.Sources.Clear();
                 configurationBuilder.AddConfiguration(_configuration);
-                configurationBuilder.AddInMemoryCollection(kerberosConfigurationOverrides);
             })
             .ConfigureWebHostDefaults(webBuilder =>
             {

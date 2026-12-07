@@ -13,15 +13,46 @@
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Generic;
+
 namespace AdapterFramework.Data.Framework.Host.Authentication;
 
 internal sealed class AccessAdapterAuthorizationOptions
 {
-    public const string KerberosSectionName =
-        "ApplicationSettings:Authorization:AccessAdapter:Kerberos";
+    public const string SectionName =
+        "ApplicationSettings:Authorization:AccessAdapter";
 
+    public const string KerberosSectionName =
+        $"{SectionName}:Kerberos";
+
+    public KerberosAuthorizationOptions Kerberos { get; set; }
+        = new();
+
+    public BearerAuthorizationOptions Bearer { get; set; }
+        = new();
+}
+
+internal sealed class KerberosAuthorizationOptions
+{
     public WindowsLocalGroupOptions LocalGroup { get; set; }
         = new();
+
+    public DirectoryGroupOptions DirectoryGroup { get; set; }
+        = new();
+}
+
+internal sealed class BearerAuthorizationOptions
+{
+    public string CallerClaim { get; set; } = string.Empty;
+
+    public IList<string> AllowedValues { get; set; } = new List<string>();
+
+    public string RequiredScope { get; set; } = string.Empty;
+}
+
+internal sealed class DirectoryGroupOptions
+{
+    public string Name { get; set; } = string.Empty;
 }
 
 internal sealed class WindowsLocalGroupOptions

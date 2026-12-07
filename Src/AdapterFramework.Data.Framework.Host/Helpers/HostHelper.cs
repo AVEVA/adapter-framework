@@ -72,8 +72,8 @@ internal static class HostHelper
             Uri.CheckHostName(hostName) == UriHostNameType.Dns;
     }
 
-    internal static bool IsLoopback(string bindAddr)
+    internal static bool IsLoopback(IPAddress bindAddr)
     {
-        return IPAddress.TryParse(bindAddr, out var address) && IPAddress.IsLoopback(address);
+        return IPAddress.IsLoopback(bindAddr);
     }
 }

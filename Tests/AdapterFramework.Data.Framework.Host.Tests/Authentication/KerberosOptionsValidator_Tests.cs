@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -18,6 +18,7 @@ using AdapterFramework.Data.Framework.Host.Authentication;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Moq;
 using Xunit;
 
 namespace AdapterFramework.Data.Framework.Host.Tests.Authentication;
@@ -28,7 +29,7 @@ public class KerberosOptionsValidator_Tests
     public void Validate_MissingLocalGroupName_Fails()
     {
         var options = new AccessAdapterAuthorizationOptions();
-        options.LocalGroup.Sid = "S-1-5-21-1";
+        options.Kerberos.LocalGroup.Sid = "S-1-5-21-1";
 
         var result = Validate(options);
 
@@ -45,7 +46,7 @@ public class KerberosOptionsValidator_Tests
     public void Validate_MissingLocalGroupSid_Fails()
     {
         var options = new AccessAdapterAuthorizationOptions();
-        options.LocalGroup.Name = "Adapter API Users";
+        options.Kerberos.LocalGroup.Name = "Adapter API Users";
 
         var result = Validate(options);
 
@@ -62,8 +63,8 @@ public class KerberosOptionsValidator_Tests
     public void Validate_InvalidLocalGroupSid_Fails()
     {
         var options = new AccessAdapterAuthorizationOptions();
-        options.LocalGroup.Name = "Adapter API Users";
-        options.LocalGroup.Sid = "not-a-sid";
+        options.Kerberos.LocalGroup.Name = "Adapter API Users";
+        options.Kerberos.LocalGroup.Sid = "not-a-sid";
 
         var result = Validate(options);
 
@@ -76,12 +77,20 @@ public class KerberosOptionsValidator_Tests
             StringComparison.OrdinalIgnoreCase);
     }
 
-    private static ValidateOptionsResult Validate(AccessAdapterAuthorizationOptions options)
+
+    private static ValidateOptionsResult Validate(
+        AccessAdapterAuthorizationOptions options,
+        Func<string, WindowsLocalGroupDetails> localGroupLookup = null)
     {
         IValidateOptions<AccessAdapterAuthorizationOptions> validator =
-            new KerberosOptionsStartupValidator(
-                NullLogger.Instance,
-                new ConfigurationBuilder().Build());
+            localGroupLookup == null
+                ? new KerberosOptionsStartupValidator(
+                    NullLogger.Instance,
+                    new ConfigurationBuilder().Build())
+                : new KerberosOptionsStartupValidator(
+                    NullLogger.Instance,
+                    new ConfigurationBuilder().Build(),
+                    localGroupLookup: localGroupLookup);
 
         return validator.Validate(Options.DefaultName, options);
     }

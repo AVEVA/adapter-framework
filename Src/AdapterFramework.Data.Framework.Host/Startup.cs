@@ -56,7 +56,6 @@ using Microsoft.AspNetCore.Authentication.Negotiate;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.Mvc.Authorization;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -78,7 +77,7 @@ public class Startup
     #region Private Fields
 
     private JsonConfigurationProvider _configurationProvider;
-    private IConfiguration _appSettingsConfiguration;
+    private readonly IConfiguration _appSettingsConfiguration;
     private IEnumerable<Type> _sinkImplementations;
     private IEnumerable<Type> _adapterImplementations;
     private IEnumerable<Type> _edgeServiceImplementations;
@@ -90,9 +89,8 @@ public class Startup
 
     public Startup(IConfiguration appSettingsConfiguration)
     {
-        _appSettingsConfiguration = appSettingsConfiguration
-            ?? throw new ArgumentNullException(
-                nameof(appSettingsConfiguration));
+        ThrowHelper.ThrowIfArgumentNull(appSettingsConfiguration, nameof(appSettingsConfiguration));
+        _appSettingsConfiguration = appSettingsConfiguration;
     }
 
     public void ConfigureServices(IServiceCollection services)
@@ -184,14 +182,16 @@ public class Startup
         services.AddSingleton<ISecretsManager>(x => x.GetRequiredService<SecretsManager>());
 
         // Set up Authentication and Authorization
-        var authenticationMode = _appSettingsConfiguration.GetValue<String>(ConfigurationConstants.AuthModeKey);
+        var authenticationMode = _appSettingsConfiguration.GetValue<string>(ConfigurationConstants.AuthModeKey);
         AuthorizationPolicy accessAdapterPolicy = null;
 
-        switch (authenticationMode)
+        ConfigurationConstants.AuthModeEnum? authenticationModeEnum =
+            Enum.TryParse(authenticationMode, true, out ConfigurationConstants.AuthModeEnum parsed) ? parsed : null;
+        switch (authenticationModeEnum)
         {
-            case ConfigurationConstants.KerberosModeStr:
-                // Get info from appSettings and .env variables
-                var kerberosSection = _appSettingsConfiguration.GetSection(AccessAdapterAuthorizationOptions.KerberosSectionName);
+            case ConfigurationConstants.AuthModeEnum.Kerberos:
+                // Read Kerberos settings from appsettings and startup arguments
+                var accessAdapterSection = _appSettingsConfiguration.GetSection(AccessAdapterAuthorizationOptions.SectionName);
 
                 // Add singletons for startup validation and authorization
                 services.AddSingleton<IValidateOptions<AccessAdapterAuthorizationOptions>,
@@ -201,28 +201,24 @@ public class Startup
                     IAuthorizationHandler,
                     AccessAdapterAuthorizationHandler>();
 
-                // Bind only Kerberos options section to options validator
+                // Bind the complete AccessAdapter section so all authorization modes are available as options
                 services.AddOptions<AccessAdapterAuthorizationOptions>()
-                .Bind(kerberosSection)
+                .Bind(accessAdapterSection)
                 .ValidateOnStart();
 
                 accessAdapterPolicy = CreateAccessAdapterPolicy();
                 _authenticationEnabled = true;
 
-                // Add authentication and authorization middleware
+                // Register Negotiate (Kerberos with NTLM fallback) authentication
                 services
                     .AddAuthentication(NegotiateDefaults.AuthenticationScheme)
-                    .AddNegotiate("Negotiate", options =>
+                    .AddNegotiate(options =>
                     {
                         options.PersistKerberosCredentials = false;
                         options.PersistNtlmCredentials = false;
 
                         options.Events.OnAuthenticated = context =>
                         {
-                            if (!OperatingSystem.IsWindows())
-                            {
-                                context.Fail("Kerberos authentication is only supported on Windows.");
-                            }
                             return Task.CompletedTask;
                         };
                     });
@@ -237,11 +233,11 @@ public class Startup
                     options.FallbackPolicy = accessAdapterPolicy;
                 });
                 break;
-            case ConfigurationConstants.NoneModeStr or null:
+            case ConfigurationConstants.AuthModeEnum.None or null:
                 var bindAddr = EdgeSystemHelper.GetBindAddress(_appSettingsConfiguration);
                 if (!HostHelper.IsLoopback(bindAddr))
                 {
-                    throw new ArgumentException("\"None\" authentication mode is only supported on loopback-only binds. Please add an authentication method or update your bind address.");
+                    throw new ApplicationSettingsException("\"None\" authentication mode is only supported on loopback-only binds. Please add an authentication method or update your bind address.");
                 }
                 else
                 {
@@ -249,17 +245,11 @@ public class Startup
                 }
                 break;
             default:
-                throw new ArgumentException("Unsupported authentication mode.");
+                throw new ApplicationSettingsException($"Unsupported value '{authenticationMode}' for '{ConfigurationConstants.AuthModeKey}'. Supported values: {ConfigurationConstants.AuthModeEnum.Kerberos}.");
         }
 
         // Add System configuration controller
-        var mvcBuilder = services.AddMvc(options =>
-        {
-            if (accessAdapterPolicy != null)
-            {
-                options.Filters.Add(new AuthorizeFilter(accessAdapterPolicy));
-            }
-        });
+        var mvcBuilder = services.AddMvc();
         mvcBuilder.AddApplicationPart(typeof(SystemConfigurationController).Assembly);
         mvcBuilder.AddJsonOptions(options =>
         {

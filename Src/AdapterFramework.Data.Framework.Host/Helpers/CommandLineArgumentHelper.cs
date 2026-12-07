@@ -23,17 +23,11 @@ namespace AdapterFramework.Data.Framework.Host.Helpers;
 
 internal class CommandLineArgumentHelper
 {
-    internal static IConfiguration CreateConfiguration(string[] arguments, out string errorMessage)
-    {
-        return CreateConfiguration(arguments, out errorMessage, out _);
-    }
-
     internal static IConfiguration CreateConfiguration(
         string[] arguments,
-        out string errorMessage,
-        out Dictionary<string, string> configurationValueOverride)
+        out string errorMessage)
     {
-        configurationValueOverride = new Dictionary<string, string>();
+        var configurationValueOverride = new Dictionary<string, string>();
         var configurationBuilder = new ConfigurationBuilder();
         var baseDirectoryName = Path.GetDirectoryName(AppContext.BaseDirectory);
         if (string.IsNullOrWhiteSpace(baseDirectoryName))

@@ -20,7 +20,7 @@ using Microsoft.Extensions.Options;
 
 namespace AdapterFramework.Data.Framework.Host.Authentication;
 
-internal class WindowsGroupMembershipEvaluator : IGroupMembershipEvaluator
+internal sealed class WindowsGroupMembershipEvaluator : IGroupMembershipEvaluator
 {
     private readonly IOptions<AccessAdapterAuthorizationOptions> _options;
 
@@ -38,7 +38,7 @@ internal class WindowsGroupMembershipEvaluator : IGroupMembershipEvaluator
             return false;
         }
 
-        var localGroupSid = new SecurityIdentifier(_options.Value.LocalGroup.Sid);
+        var localGroupSid = new SecurityIdentifier(_options.Value.Kerberos.LocalGroup.Sid);
         return new WindowsPrincipal(windowsIdentity).IsInRole(localGroupSid);
     }
 }
