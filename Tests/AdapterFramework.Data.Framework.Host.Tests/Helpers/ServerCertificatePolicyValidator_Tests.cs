@@ -105,6 +105,7 @@ public class ServerCertificatePolicyValidator_Tests
             CertificateValidationMode.Strict, out var errors, out _, allowUntrustedRoot: true);
 
         Assert.False(ok);
+        Assert.True(errors.Any(e => e.StartsWith("Chain status: NotTimeValid", StringComparison.OrdinalIgnoreCase)));
     }
 
     [Fact]

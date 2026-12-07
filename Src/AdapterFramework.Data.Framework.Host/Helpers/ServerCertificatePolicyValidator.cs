@@ -18,7 +18,6 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using AdapterFramework.Data.Framework.Host.Configuration;
-using Microsoft.AspNetCore.Components.Web;
 
 namespace AdapterFramework.Data.Framework.Host.Helpers;
 

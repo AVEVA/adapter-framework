@@ -46,6 +46,7 @@ public static class SystemHost
     private const long MaxRequestBodySizeBytes = 64_000_000;
     private static IConfiguration _configuration;
     private static string _loggingDirectoryPath;
+    private static ILogger _systemLogger;
     private static ILogger _aspNetLogger;
 
     public static bool EnforceBetaTimeout { get; private set; }
@@ -87,10 +88,11 @@ public static class SystemHost
 
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
+        _systemLogger = new LogManager(configurationProvider).GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
 
-        var hostBuilder = CreateHostBuilder(args);
         try
         {
+            var hostBuilder = CreateHostBuilder(args);
             switch (Environment.OSVersion.Platform)
             {
                 case PlatformID.Win32NT:
@@ -114,10 +116,9 @@ public static class SystemHost
         catch (Exception ex)
         {
             if (ex is HostInitializationException)
-            {
-                var configProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
-                new LogManager(configProvider).GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName).LogCritical(ex.InnerException, ex.Message);
-                return;
+            {   
+                _systemLogger?.LogCritical(ex.InnerException, ex.Message);
+                Environment.Exit(1);
             }
 
             if (ex.InnerException is AddressInUseException)
@@ -179,9 +180,19 @@ public static class SystemHost
                 webBuilder.ConfigureKestrel(serverOptions =>
                 {
                     serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
-                    
-                    var serverCertificateSettings = EdgeSystemHelper.GetServerCertificateSettings(_configuration);
-                    var certRotationState = CertificateRotationState.Initialize(serverCertificateSettings, hostNames, _aspNetLogger);
+
+                    ServerCertificateSettings serverCertificateSettings = null;
+                    CertificateRotationState certRotationState = null;
+
+                    try
+                    {
+                        serverCertificateSettings = EdgeSystemHelper.GetServerCertificateSettings(_configuration);
+                        certRotationState = CertificateRotationState.Initialize(serverCertificateSettings, hostNames, _systemLogger);
+                    }
+                    catch (Exception e)
+                    {
+                        throw new HostInitializationException("Critical error occurred while initializing the host.", e);
+                    }
 
                     serverOptions.Listen(bindAddress, Port, listenOptions =>
                     {

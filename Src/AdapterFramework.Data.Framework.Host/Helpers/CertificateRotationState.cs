@@ -36,6 +36,12 @@ internal sealed class CertificateRotationState
             _currentCertificate = ServerCertificateProvider.Resolve(serverCertificateSettings, hostNames, logger)
         };
 
+        logger.LogInformation("Server certificate loaded successfully. Subject: {Subject}, Thumbprint: {Thumbprint}, NotBefore: {NotBefore}, NotAfter: {NotAfter}",
+            state._currentCertificate.Subject,
+            state._currentCertificate.Thumbprint,
+            state._currentCertificate.NotBefore,
+            state._currentCertificate.NotAfter);        
+
         return state;
     }
 
