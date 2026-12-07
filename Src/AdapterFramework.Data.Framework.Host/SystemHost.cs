@@ -113,6 +113,13 @@ public static class SystemHost
         }
         catch (Exception ex)
         {
+            if (ex is HostInitializationException)
+            {
+                var configProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
+                new LogManager(configProvider).GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName).LogCritical(ex.InnerException, ex.Message);
+                return;
+            }
+
             if (ex.InnerException is AddressInUseException)
             {
                 // We don't want to restart in this case, so the exception is only logged.
@@ -139,10 +146,8 @@ public static class SystemHost
             BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, hostNames.FQDN ?? hostNames.ShortName, Port);
         }
         catch (Exception e)
-        {
-            var configProvider = new JsonConfigurationProvider(SystemHost.ApplicationDataDirectory);
-            new LogManager(configProvider).GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName).LogCritical(e, "Critical error occurred while initializing the host.");
-            throw;
+        {            
+            throw new HostInitializationException("Critical error occurred while initializing the host.", e);
         }
 
         return Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)

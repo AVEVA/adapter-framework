@@ -18,10 +18,11 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using AdapterFramework.Data.Framework.Host.Configuration;
+using Microsoft.AspNetCore.Components.Web;
 
 namespace AdapterFramework.Data.Framework.Host.Helpers;
 
-internal static class ServerCertificatePolicyValidator 
+internal static class ServerCertificatePolicyValidator
 {
     public static bool ValidateRuntime(X509Certificate2 certificate, HostNameSet hostNames, CertificateValidationMode validationMode, out List<string> errors, out List<string> warnings, bool allowUntrustedRoot = false)
     {
@@ -43,9 +44,9 @@ internal static class ServerCertificatePolicyValidator
             return false;
         }
 
-        if (!CanUsePrivateKey(certificate))
+        if (!CanUsePrivateKey(certificate, out string error))
         {
-            errors.Add("Certificate private key exists but cannot be used by this process.");
+            errors.Add($"Certificate private key exists but cannot be used by this process. {error}");
             return false;
         }
 
@@ -56,7 +57,7 @@ internal static class ServerCertificatePolicyValidator
             errors.Add("SubjectAlternativeName extension is null.");
             return false;
         }
- 
+
         if (!SanMatch(hostNames, sanExt.EnumerateDnsNames()))
         {
             errors.Add($"Certificate SAN does not match host names. Expected: {hostNames.ShortName} or {hostNames.FQDN}. Found: {string.Join(", ", sanExt.EnumerateDnsNames())}");
@@ -67,8 +68,7 @@ internal static class ServerCertificatePolicyValidator
         chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1")); // serverAuth
 
         if (validationMode == CertificateValidationMode.AllowExpiredAndRevoked)
-        {
-            warnings.Add("Certificate validation mode is set to allow expired and revoked certificates.");
+        {            
             chain.ChainPolicy.VerificationFlags = X509VerificationFlags.IgnoreNotTimeValid;
             chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
         }
@@ -90,7 +90,16 @@ internal static class ServerCertificatePolicyValidator
             return false;
         }
 
-        if (!chainBuilt)
+        if (chainBuilt)
+        {
+            if (validationMode == CertificateValidationMode.AllowExpiredAndRevoked)
+            {
+                LogWarningsForAllowExpiredAndRevoked(chain, certificate, warnings);
+            }
+
+            return true;
+        }
+        else  
         {
             foreach (X509ChainStatus status in chain.ChainStatus)
             {
@@ -100,29 +109,47 @@ internal static class ServerCertificatePolicyValidator
                 }
             }
 
-            if (allowUntrustedRoot &&
-                chain.ChainStatus.Length == 1 &&
-                chain.ChainStatus.First().Status == X509ChainStatusFlags.UntrustedRoot)
+            if (allowUntrustedRoot)
             {
-                errors.Clear();
-                warnings.Add("Certificate chain has an untrusted root.");
-                return true;
-            };
+                bool returnTrue = false;
+
+                if (chain.ChainStatus.Length == 1 &&
+                    chain.ChainStatus.First().Status == X509ChainStatusFlags.UntrustedRoot)
+                {
+                    returnTrue = true;
+                }
+                else if (validationMode == CertificateValidationMode.AllowExpiredAndRevoked)
+                {
+                    var statusOtherThanNotTimeValidOrRevoked = chain.ChainStatus.Where(s => s.Status != X509ChainStatusFlags.Revoked && s.Status != X509ChainStatusFlags.NotTimeValid).ToList();
+
+                    if (statusOtherThanNotTimeValidOrRevoked.Count == 1 &&
+                        statusOtherThanNotTimeValidOrRevoked.First().Status == X509ChainStatusFlags.UntrustedRoot)
+                    {
+                        LogWarningsForAllowExpiredAndRevoked(chain, certificate, warnings);
+                        returnTrue = true;
+                    }
+                }
+
+                if (returnTrue)
+                {
+                    errors.Clear();
+                    warnings.Add("Certificate chain has an untrusted root.");
+                    return true;
+                }
+            }
 
             return false;
         }
-
-        return true;
     }
 
     public static bool HasSufficientKeyStrength(X509Certificate2 certificate, int minRsaBits = 2048, int minEcdsaBits = 256)
-    {   
+    {
         using (var rsa = certificate.GetRSAPublicKey())
         {
             if (rsa is not null)
             {
                 return rsa.KeySize >= minRsaBits;
-            }   
+            }
         }
 
         using (var ecdsa = certificate.GetECDsaPublicKey())
@@ -130,7 +157,7 @@ internal static class ServerCertificatePolicyValidator
             if (ecdsa is not null)
             {
                 return ecdsa.KeySize >= minEcdsaBits;
-            }                
+            }
         }
 
         return false;
@@ -154,7 +181,7 @@ internal static class ServerCertificatePolicyValidator
 
             if (dnsName.StartsWith("*.", StringComparison.Ordinal))
             {
-                if (string.Equals(dnsName.Substring("*.".Length), fqdn.Substring(fqdn.IndexOf('.', StringComparison.Ordinal) + 1), StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(dnsName.Substring("*.".Length), fqdn?.Substring(fqdn.IndexOf('.', StringComparison.Ordinal) + 1), StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
@@ -168,8 +195,9 @@ internal static class ServerCertificatePolicyValidator
         return sanMatch;
     }
 
-    private static bool CanUsePrivateKey(X509Certificate2 certificate)
-    {   
+    private static bool CanUsePrivateKey(X509Certificate2 certificate, out string error)
+    {
+        error = null;
         try
         {
             using var rsa = certificate.GetRSAPrivateKey();
@@ -190,9 +218,23 @@ internal static class ServerCertificatePolicyValidator
 
             return false;
         }
-        catch
-        {           
-            return false;
+        catch (Exception e)
+        {
+            error = e.Message;
+            return false;       
+        }
+    }
+
+    private static void LogWarningsForAllowExpiredAndRevoked(X509Chain chain, X509Certificate2 certificate, List<string> warnings)
+    {
+        if (chain.ChainStatus.Any(s => s.Status == X509ChainStatusFlags.NotTimeValid || s.Status == X509ChainStatusFlags.Revoked))
+        {
+            warnings.Add("Certificate validation mode is set to allow expired and revoked certificates.");
+
+            if (chain.ChainStatus.Any(s => s.Status == X509ChainStatusFlags.NotTimeValid))
+            {
+                warnings.Add($"The certificate is not within its validity period. NotAfter: {certificate.NotAfter}, NotBefore: {certificate.NotBefore}");
+            }
         }
     }
 }

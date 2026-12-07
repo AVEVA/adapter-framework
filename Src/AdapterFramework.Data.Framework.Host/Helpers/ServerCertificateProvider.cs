@@ -40,13 +40,13 @@ internal static class ServerCertificateProvider
         try
         {
             if (customerCert is not null)
-            {                
-                if (ServerCertificatePolicyValidator.ValidateRuntime(customerCert, hostNames, settings.ValidationMode, out List<string> errors, out List<string> warnings))
+            {
+                if (ServerCertificatePolicyValidator.ValidateRuntime(customerCert, hostNames, settings.ValidationMode, out List<string> errors, out List<string> warnings, allowUntrustedRoot: true))
                 {
                     if (warnings.Count > 0)
                     {
                         logger.LogWarning("Server certificate is valid but has warnings: {Warnings}", string.Join(Environment.NewLine, warnings));
-                    }                    
+                    }
                     return customerCert;
                 }
                 else
@@ -91,7 +91,7 @@ internal static class ServerCertificateProvider
         {
             throw new PlatformNotSupportedException("Certificate store lookup is only supported on Windows.");
         }
-        
+
         if (string.IsNullOrWhiteSpace(thumbprint))
         {
             return null;
@@ -107,7 +107,7 @@ internal static class ServerCertificateProvider
             return null;
         }
 
-        return matches[0];        
+        return matches[0];
     }
 
     private static string NormalizeThumbprint(string thumbprint)

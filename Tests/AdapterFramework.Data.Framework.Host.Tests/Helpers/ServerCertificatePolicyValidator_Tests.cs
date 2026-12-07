@@ -119,7 +119,7 @@ public class ServerCertificatePolicyValidator_Tests
             cert, CertificateFactory.HostNames("h", "h.example.com"),
             CertificateValidationMode.AllowExpiredAndRevoked, out var errors, out _, allowUntrustedRoot: true);
 
-        Assert.False(ok);
+        Assert.True(ok);
     }
 
     [Fact]
