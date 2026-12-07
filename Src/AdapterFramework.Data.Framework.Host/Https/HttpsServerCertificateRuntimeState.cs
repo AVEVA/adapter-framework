@@ -147,7 +147,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             if (IsLastKnownGoodUsable(certificateConfiguration))
             {
                 _activeCertificate = _lastKnownGoodCertificate;
-                _logger.LogWarning("Serving last-known-good HTTPS certificate for selector {Selector}. Run the thumbprint update script to point Https.ServerCertificate at the replacement certificate.",
+                _logger.LogWarning("Serving last-known-good HTTPS certificate for selector {Selector}. Update ApplicationSettings:Https:ServerCertificate:Thumbprint in appsettings.json to point to the replacement certificate.",
                     certificateConfiguration.Selector);
                 _isUnavailable = false;
                 LogExpirationWarnings(_lastKnownGoodCertificate, _utcNowProvider());
@@ -194,12 +194,16 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             return;
         }
 
-        var daysUntilExpiry = (int)Math.Floor((certificate.NotAfter.ToUniversalTime() - utcNow).TotalDays);
-        if (daysUntilExpiry < 0)
+        var remainingTime = certificate.NotAfter.ToUniversalTime() - utcNow;
+        if (remainingTime <= TimeSpan.Zero)
         {
             return;
         }
 
+        var daysUntilExpiry = (int)Math.Floor(remainingTime.TotalDays);
+        var hoursUntilExpiry = (int)Math.Floor(remainingTime.TotalHours);
+
+        int? currentThreshold = null;
         foreach (var threshold in ExpirationWarningThresholdDays)
         {
             if (daysUntilExpiry > threshold)
@@ -207,20 +211,28 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
                 continue;
             }
 
-            var warningKey = $"{certificate.Thumbprint}:{threshold}";
-            if (_expirationWarningsLogged.Contains(warningKey))
-            {
-                continue;
-            }
-
-            _logger.LogWarning(
-                "Certificate role AdapterEndpointCertificate expires in {DaysUntilExpiry} day(s) on {ExpirationDate} (threshold {ThresholdDays} days).",
-                daysUntilExpiry,
-                certificate.NotAfter,
-                threshold);
-
-            _expirationWarningsLogged.Add(warningKey);
+            currentThreshold = threshold;
         }
+
+        if (currentThreshold is null)
+        {
+            return;
+        }
+
+        var warningKey = $"{certificate.Thumbprint}:{currentThreshold.Value}";
+        if (_expirationWarningsLogged.Contains(warningKey))
+        {
+            return;
+        }
+
+        _logger.LogWarning(
+            "Certificate role AdapterEndpointCertificate expires in {DaysUntilExpiry} day(s) ({HoursUntilExpiry} hour(s)) on {ExpirationDate} (threshold {ThresholdDays} days).",
+            daysUntilExpiry,
+            hoursUntilExpiry,
+            certificate.NotAfter,
+            currentThreshold.Value);
+
+        _expirationWarningsLogged.Add(warningKey);
     }
 
     private static bool IsStartupOrChangeReason(string reason)
