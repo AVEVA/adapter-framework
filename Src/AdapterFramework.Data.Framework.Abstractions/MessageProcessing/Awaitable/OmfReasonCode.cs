@@ -93,7 +93,7 @@ public enum OmfReasonCode
     Retrying = 13,
 
     /// <summary>
-    /// The endpoint returned 400, 403, 404, 409, or 501, which the writer doesn't retry.
+    /// The endpoint returned 400, 403, 404, 409, 413, 422, or 501, or 500 on static data, which the writer doesn't retry.
     /// </summary>
     RejectedByEndpoint = 14,
 
@@ -111,4 +111,10 @@ public enum OmfReasonCode
     /// The writer didn't send the body, because an earlier data body got 404 Not Found and no type or container was sent since.
     /// </summary>
     SkippedAfterNotFound = 17,
+
+    /// <summary>
+    /// The writer gave up on the body after it kept getting a status that may be caused by the body's content,
+    /// such as 500 on data, while the retry limit was reached. The writer moved on to the next body.
+    /// </summary>
+    RetriesExhausted = 18,
 }

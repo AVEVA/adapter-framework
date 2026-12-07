@@ -15,6 +15,7 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.Extensions.Configuration;
+using AdapterFramework.Data.Framework.EndpointManager;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Helpers;
 using AdapterFramework.Data.Framework.Messages.Awaitable;
@@ -63,6 +64,45 @@ public class EdgeSystemHelper_Tests
 
         Assert.Throws<ArgumentException>(() => EdgeSystemHelper.GetMaxActiveAwaitableScopes(configuration));
     }
+
+    /// <summary>
+    /// Verifies that the OMF give-up settings default when unset and are read as configured, including 0 to never give up.
+    /// </summary>
+    [Theory]
+    [InlineData(null, null, OmfWriterRetryOptions.DefaultGiveUpAttempts, 60)]
+    [InlineData("0", "00:00:00", 0, 0)]
+    [InlineData("5", "00:10:00", 5, 10)]
+    public void GetOmfWriterRetryOptions_ReturnsConfiguredOrDefaultValues(string attempts, string duration, int expectedAttempts, int expectedMinutes)
+    {
+        var configuration = CreateRetryConfiguration(attempts, duration);
+
+        var options = EdgeSystemHelper.GetOmfWriterRetryOptions(configuration);
+
+        Assert.Equal(expectedAttempts, options.GiveUpAttempts);
+        Assert.Equal(TimeSpan.FromMinutes(expectedMinutes), options.GiveUpDuration);
+    }
+
+    /// <summary>
+    /// Verifies that negative OMF give-up settings fail startup with <see cref="ArgumentException"/>.
+    /// </summary>
+    [Theory]
+    [InlineData("-1", null)]
+    [InlineData(null, "-00:01:00")]
+    public void GetOmfWriterRetryOptions_WhenNegative_Throws(string attempts, string duration)
+    {
+        var configuration = CreateRetryConfiguration(attempts, duration);
+
+        Assert.Throws<ArgumentException>(() => EdgeSystemHelper.GetOmfWriterRetryOptions(configuration));
+    }
+
+    private static IConfiguration CreateRetryConfiguration(string attempts, string duration) =>
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                [ConfigurationConstants.OmfGiveUpAttemptsKey] = attempts,
+                [ConfigurationConstants.OmfGiveUpDurationKey] = duration,
+            })
+            .Build();
 
     private static IConfiguration CreateConfiguration(string maxActiveScopes) =>
         new ConfigurationBuilder()

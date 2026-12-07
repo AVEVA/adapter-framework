@@ -20,6 +20,8 @@ internal static class ConfigurationConstants
     internal const string ApplicationPortKey = "ApplicationSettings:Port";
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
+    internal const string OmfGiveUpAttemptsKey = "ApplicationSettings:OmfGiveUpAttempts";
+    internal const string OmfGiveUpDurationKey = "ApplicationSettings:OmfGiveUpDuration";
     internal const string DefaultAppSettingsFileName = "appsettings.json";
     internal const string AppSettingsFileTemplate = "appsettings.{0}.json";
     internal const string DefaultInstanceId = "1";
