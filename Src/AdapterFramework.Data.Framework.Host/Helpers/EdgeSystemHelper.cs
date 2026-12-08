@@ -17,6 +17,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Principal;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using AdapterFramework.Data.Framework.Abstractions.Constants;
@@ -103,6 +104,36 @@ public static class EdgeSystemHelper
         return maxActiveScopes;
     }
 
+    internal static void LogKerberosServiceAccountHint(ILogger logger, string hostName)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var accountName = identity.Name;
+            if (string.IsNullOrWhiteSpace(accountName) || IsMachineManagedAccount(identity, accountName))
+            {
+                return;
+            }
+
+            logger.LogWarning(
+                "The service is running as {AccountName}. To enable Kerberos for {HostName}, register the expected SPN with: setspn -S HTTP/{HostName} {AccountName}",
+                accountName,
+                hostName,
+                hostName,
+                accountName);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Failed to determine running service account. Exception: {Exception}", ex);
+            return;
+        }
+    }
+
     internal static void PerformSystemReset(IConfigurationProvider configurationProvider)
     {
         try
@@ -147,6 +178,16 @@ public static class EdgeSystemHelper
         {
             configurationProvider.DeleteConfiguration(EdgeSystemConstants.SystemComponentId, EdgeSystemConstants.SystemLevelResetMarkerFile);
         }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static bool IsMachineManagedAccount(WindowsIdentity identity, string accountName)
+    {
+        return identity.User?.IsWellKnown(WellKnownSidType.LocalSystemSid) == true
+            || identity.User?.IsWellKnown(WellKnownSidType.NetworkServiceSid) == true
+            || identity.User?.IsWellKnown(WellKnownSidType.LocalServiceSid) == true
+            || accountName.StartsWith(@"NT SERVICE\", StringComparison.OrdinalIgnoreCase)
+            || accountName.StartsWith(@"NT AUTHORITY\", StringComparison.OrdinalIgnoreCase);
     }
 
     #endregion

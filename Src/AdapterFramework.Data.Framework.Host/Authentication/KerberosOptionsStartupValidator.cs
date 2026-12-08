@@ -31,6 +31,7 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
     private readonly ILogger _systemLogger;
     private readonly IConfiguration _configuration;
     private readonly Func<bool> _isWindows;
+    private readonly Func<bool> _isIncomingNtlmDenied;
     private readonly Func<string, WindowsLocalGroupDetails> _localGroupLookup;
     private readonly Func<NetSetupJoinStatus> _joinStatusLookup;
     private readonly Func<ILogger, (bool Resolved, string HostName)> _hostNameResolver;
@@ -50,6 +51,7 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
         ILogger systemLogger,
         IConfiguration configuration,
         Func<bool> isWindows = null,
+        Func<bool> isIncomingNtlmDenied = null,
         Func<string, WindowsLocalGroupDetails> localGroupLookup = null,
         Func<NetSetupJoinStatus> joinStatusLookup = null,
         Func<ILogger, (bool Resolved, string HostName)> hostNameResolver = null)
@@ -61,6 +63,8 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
         _localGroupLookup = localGroupLookup ??
             (OperatingSystem.IsWindows() ? FindLocalGroup : null);
         _isWindows = isWindows ?? OperatingSystem.IsWindows;
+        _isIncomingNtlmDenied = isIncomingNtlmDenied ??
+            (() => OperatingSystem.IsWindows() && IsIncomingNtlmDenied(_systemLogger));
         _joinStatusLookup = joinStatusLookup ?? GetDomainJoinStatus;
         _hostNameResolver = hostNameResolver ?? ResolveHostName;
     }
@@ -95,16 +99,12 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
             return;
         }
 
-        int port = EdgeSystemHelper.GetPortNumber(_configuration);
-        _systemLogger.LogInformation(
-            "Client URL: https://{HostName}:{Port}/",
-            hostResolution.HostName,
-            port);
         if (domainJoined)
         {
             _systemLogger.LogInformation(
                 "Expected HTTP SPN for Kerberos: HTTP/{HostName}",
                 hostResolution.HostName);
+            EdgeSystemHelper.LogKerberosServiceAccountHint(_systemLogger, hostResolution.HostName);
         }
     }
 
@@ -129,6 +129,10 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
         {
             _systemLogger.LogWarning("The adapter host is not domain-joined. Windows authentication remains enabled. Local Windows accounts require NTLM to be permitted by Windows policy and membership in the configured adapter authorization group.");
             domainJoined = false;
+            if (_isIncomingNtlmDenied())
+            {
+                _systemLogger.LogWarning("Incoming NTLM traffic is denied by Windows policy and the host is not domain-joined. All Windows authentication requests will fail.");
+            }
         }
 
         // Fail if the local group name or SID is not specified
@@ -219,6 +223,26 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
             {
                 _ = NetApiBufferFree(buffer);
             }
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static bool IsIncomingNtlmDenied(ILogger logger)
+    {
+        try
+        {
+            // 0 = allow all (default), 1 = deny domain accounts, 2 = deny all accounts
+            var value = Microsoft.Win32.Registry.GetValue(
+                @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0",
+                "RestrictReceivingNTLMTraffic",
+                0);
+
+            return value is int setting && setting == 2;
+        }
+        catch (Exception)
+        {
+            logger.LogWarning("Windows incoming NTLM policy could not be determined. Startup will continue.");
+            return false;
         }
     }
 

@@ -18,6 +18,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Logging;
 
 namespace AdapterFramework.Data.Framework.Host.Authentication;
 
@@ -31,11 +32,14 @@ internal sealed class AccessAdapterAuthorizationHandler
     : AuthorizationHandler<AccessAdapterRequirement>
 {
     private readonly IEnumerable<IGroupMembershipEvaluator> _groupMembershipEvaluators;
+    private readonly ILogger _logger;
 
     public AccessAdapterAuthorizationHandler(
-        IEnumerable<IGroupMembershipEvaluator> groupMembershipEvaluators)
+        IEnumerable<IGroupMembershipEvaluator> groupMembershipEvaluators,
+        ILogger logger)
     {
         _groupMembershipEvaluators = groupMembershipEvaluators;
+        _logger = logger;
     }
 
     protected override Task HandleRequirementAsync(
@@ -53,7 +57,13 @@ internal sealed class AccessAdapterAuthorizationHandler
         {
             context.Succeed(requirement);
         }
-
+        else
+        {
+            _logger.LogDebug(
+                "Access denied: authenticated user {UserName} ({AuthenticationType}) is not a member of the configured adapter authorization group.",
+                identity.Name,
+                identity.AuthenticationType);
+        }
         return Task.CompletedTask;
     }
 }

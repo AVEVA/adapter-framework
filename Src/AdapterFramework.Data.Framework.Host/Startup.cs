@@ -201,10 +201,9 @@ public class Startup
                     IAuthorizationHandler,
                     AccessAdapterAuthorizationHandler>();
 
-                // Bind the complete AccessAdapter section so all authorization modes are available as options
                 services.AddOptions<AccessAdapterAuthorizationOptions>()
-                .Bind(accessAdapterSection)
-                .ValidateOnStart();
+                    .Configure(options => BindAccessAdapterOptions(options, accessAdapterSection))
+                    .ValidateOnStart();
 
                 accessAdapterPolicy = CreateAccessAdapterPolicy();
                 _authenticationEnabled = true;
@@ -339,6 +338,22 @@ public class Startup
     #endregion
 
     #region Private Methods
+
+    private static void BindAccessAdapterOptions(AccessAdapterAuthorizationOptions options, IConfigurationSection accessAdapterSection)
+    {
+        try
+        {
+            accessAdapterSection.Bind(
+                options,
+                bindOptions => bindOptions.ErrorOnUnknownConfiguration = true);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApplicationSettingsException(
+                $"Invalid configuration in '{AccessAdapterAuthorizationOptions.SectionName}'.",
+                ex);
+        }
+    }
 
     private static async Task FailFastAsync()
     {

@@ -13,7 +13,6 @@
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -48,6 +47,7 @@ public static class SystemHost
     private const long MaxRequestBodySizeBytes = 64_000_000;
     private static IConfiguration _configuration;
     private static string _loggingDirectoryPath;
+    private static ILogger _systemLogger;
     private static ILogger _aspNetLogger;
 
     public static bool EnforceBetaTimeout { get; private set; }
@@ -91,10 +91,11 @@ public static class SystemHost
 
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
+        _systemLogger = new LogManager(configurationProvider).GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
 
-        var hostBuilder = CreateHostBuilder(args);
         try
         {
+            var hostBuilder = CreateHostBuilder(args);
             switch (Environment.OSVersion.Platform)
             {
                 case PlatformID.Win32NT:
@@ -108,7 +109,7 @@ public static class SystemHost
                     await hostBuilder.UseSystemd().Build().RunAsync();
                     break;
                 default:
-                    _aspNetLogger?.LogWarning("The application doesn't support running on '{Platform}' platform as a service. The application starts interactively.",
+                    _systemLogger?.LogWarning("The application doesn't support running on '{Platform}' platform as a service. The application starts interactively.",
                         Environment.OSVersion.Platform);
 
                     await hostBuilder.Build().RunAsync();
@@ -118,7 +119,7 @@ public static class SystemHost
         catch (Exception ex) when (ex is OptionsValidationException or ApplicationSettingsException)
         {
             Environment.ExitCode = 1;
-            _aspNetLogger?.LogCritical(ex, "Adapter startup configuration is invalid. The adapter is shutting down.");
+            _systemLogger?.LogCritical(ex, "Adapter startup configuration is invalid. The adapter is shutting down.");
             return;
         }
         catch (Exception ex)
@@ -137,9 +138,9 @@ public static class SystemHost
 
     private static IHostBuilder CreateHostBuilder(string[] args)
     {
-        Port = EdgeSystemHelper.GetPortNumber(_configuration);
 
-        HostHelper.TryResolveHostNameWindows(_aspNetLogger, out string hostName);
+        Port = EdgeSystemHelper.GetPortNumber(_configuration);
+        HostHelper.TryResolveHostNameWindows(_systemLogger, out string hostName);
 
         // If bind address is not set and authentication mode is None, default to loopback address
         var authMode = _configuration.GetValue<string>(ConfigurationConstants.AuthModeKey);
