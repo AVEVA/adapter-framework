@@ -186,7 +186,7 @@ public class Startup
         AuthorizationPolicy accessAdapterPolicy = null;
 
         ConfigurationConstants.AuthModeEnum? authenticationModeEnum =
-            Enum.TryParse(authenticationMode, true, out ConfigurationConstants.AuthModeEnum parsed) ? parsed : null;
+            ParseAuthenticationMode(authenticationMode);
         switch (authenticationModeEnum)
         {
             case ConfigurationConstants.AuthModeEnum.Kerberos:
@@ -232,7 +232,7 @@ public class Startup
                     options.FallbackPolicy = accessAdapterPolicy;
                 });
                 break;
-            case ConfigurationConstants.AuthModeEnum.None or null:
+            case ConfigurationConstants.AuthModeEnum.None:
                 var bindAddr = EdgeSystemHelper.GetBindAddress(_appSettingsConfiguration);
                 if (!HostHelper.IsLoopback(bindAddr))
                 {
@@ -338,6 +338,18 @@ public class Startup
     #endregion
 
     #region Private Methods
+
+    private static ConfigurationConstants.AuthModeEnum? ParseAuthenticationMode(string authenticationMode)
+    {
+        if (string.IsNullOrWhiteSpace(authenticationMode))
+        {
+            return ConfigurationConstants.AuthModeEnum.None;
+        }
+
+        return Enum.TryParse(authenticationMode, true, out ConfigurationConstants.AuthModeEnum parsed)
+            ? parsed
+            : null;
+    }
 
     private static void BindAccessAdapterOptions(AccessAdapterAuthorizationOptions options, IConfigurationSection accessAdapterSection)
     {
