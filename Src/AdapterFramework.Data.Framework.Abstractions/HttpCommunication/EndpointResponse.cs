@@ -70,6 +70,12 @@ public enum ResponseStatusEnum
     /// PI Web API specific return code where user account doesn't have permissions to write data to or edit PI Point.
     /// </summary>
     Forbidden,
+
+    /// <summary>
+    /// The endpoint refused the body itself (413 Payload Too Large or 422 Unprocessable Content), so sending the same
+    /// body again can't succeed.
+    /// </summary>
+    ContentRejected,
 }
 
 /// <summary>

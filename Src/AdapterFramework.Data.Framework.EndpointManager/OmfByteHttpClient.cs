@@ -283,13 +283,15 @@ public class OmfByteHttpClient : HttpClientWrapper, IClient
             case HttpStatusCode.Gone:
             case HttpStatusCode.LengthRequired:
             case HttpStatusCode.PreconditionFailed:
-            case HttpStatusCode.RequestEntityTooLarge:
             case HttpStatusCode.RequestUriTooLong:
             case HttpStatusCode.UnsupportedMediaType:
             case HttpStatusCode.RequestedRangeNotSatisfiable:
             case HttpStatusCode.ExpectationFailed:
             case HttpStatusCode.UpgradeRequired:
                 break;
+            case HttpStatusCode.RequestEntityTooLarge:
+            case HttpStatusCode.UnprocessableEntity:
+                return ResponseStatusEnum.ContentRejected;
 
             // 5xx
             case HttpStatusCode.ServiceUnavailable:

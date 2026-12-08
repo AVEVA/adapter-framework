@@ -36,7 +36,7 @@ public static class OmfReasonCodeExtensions
         OmfReasonCode.Queued or OmfReasonCode.EndpointRemoved or OmfReasonCode.BuffersReset
             or OmfReasonCode.BufferFull or OmfReasonCode.CorruptRecord or OmfReasonCode.DiskError => OmfPipelineStage.Buffering,
         OmfReasonCode.Retrying or OmfReasonCode.RejectedByEndpoint or OmfReasonCode.NonAcceptedSuccess
-            or OmfReasonCode.SkippedAfterNotFound => OmfPipelineStage.Delivery,
+            or OmfReasonCode.SkippedAfterNotFound or OmfReasonCode.RetriesExhausted => OmfPipelineStage.Delivery,
         OmfReasonCode.AcceptanceTrackingDisabled => OmfPipelineStage.Failover,
         _ => throw new ArgumentOutOfRangeException(nameof(code), code, null),
     };

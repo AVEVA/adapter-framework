@@ -28,6 +28,7 @@ using AdapterFramework.Data.Framework.Abstractions.Configuration;
 using AdapterFramework.Data.Framework.Abstractions.Constants;
 using AdapterFramework.Data.Framework.Common.Helpers;
 using AdapterFramework.Data.Framework.ConfigurationProvider;
+using AdapterFramework.Data.Framework.EndpointManager;
 using AdapterFramework.Data.Framework.Extensions;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Helpers;
@@ -65,6 +66,12 @@ public static class SystemHost
     /// Gets the maximum number of awaitable scopes that can be active at once, from the <c>ApplicationSettings:MaxActiveAwaitableScopes</c> setting.
     /// </summary>
     public static int MaxActiveAwaitableScopes { get; private set; } = OmfAwaitableCoordinator.DefaultMaxActiveScopes;
+
+    /// <summary>
+    /// Gets when OMF writers give up on a body that keeps failing, from the <c>ApplicationSettings:OmfGiveUpAttempts</c>
+    /// and <c>ApplicationSettings:OmfGiveUpDuration</c> settings.
+    /// </summary>
+    public static OmfWriterRetryOptions OmfWriterRetryOptions { get; private set; } = OmfWriterRetryOptions.Default;
 
     public static async Task RunAsync(string[] args, bool enforceBetaTimeout, DateTime? betaTimeoutDate = null, OmfVersion omfVersion = OmfVersion.Omf12)
     {
@@ -128,6 +135,7 @@ public static class SystemHost
     {
         Port = EdgeSystemHelper.GetPortNumber(_configuration);
         MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
+        OmfWriterRetryOptions = EdgeSystemHelper.GetOmfWriterRetryOptions(_configuration);
         BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, Port);
 
         return Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)

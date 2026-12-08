@@ -151,6 +151,7 @@ public class Startup
         services.AddSingleton<IInternalDataProtector, EdgeDataProtector>();
         services.AddSingleton<ICompressor, GZipCompressor>();
         services.AddSingleton<ISerializer, OmfJsonSerializer>();
+        services.AddSingleton(_ => SystemHost.OmfWriterRetryOptions);
         services.AddSingleton<IOmfWriterFactory, OmfWriterFactory>();
         services.AddSingleton(_ => new OmfAwaitableCoordinator(SystemHost.MaxActiveAwaitableScopes));
         services.AddSingleton<OmfEndpointManager>();

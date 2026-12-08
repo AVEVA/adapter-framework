@@ -49,6 +49,7 @@ public class TestEndpoint : IDisposable
     private bool _cacheLastDataValue;
     private bool _disposed;
     private Action _messageReceived;
+    private Func<string, HttpStatusCode?> _postResponseSelector;
 
     public TestEndpoint(string uniformRecordLocator)
     {
@@ -135,6 +136,10 @@ public class TestEndpoint : IDisposable
                 {
                     _messageReceived?.Invoke();
                     var body = GetRequestBody(context.Request, GzipCompressionInHeaders(context.Request));
+                    if (_postResponseSelector?.Invoke(body) is { } selectedCode)
+                    {
+                        context.Response.StatusCode = (int)selectedCode;
+                    }
 
                     lock (_requestListLock)
                     {
@@ -207,6 +212,28 @@ public class TestEndpoint : IDisposable
     public void SetPostResponseBody(string body)
     {
         _postResponseBody = body;
+    }
+
+    /// <summary>
+    /// Sets a function that picks the status for a POST from its body; a null result keeps the status from
+    /// <see cref="SetHttpResponse"/>.
+    /// </summary>
+    /// <param name="selector">The function, or null to use one status for every POST.</param>
+    public void SetPostResponseSelector(Func<string, HttpStatusCode?> selector)
+    {
+        _postResponseSelector = selector;
+    }
+
+    /// <summary>
+    /// Gets the bodies of the POSTs received so far, in the order they arrived.
+    /// </summary>
+    /// <returns>The bodies.</returns>
+    public IReadOnlyList<string> GetReceivedBodies()
+    {
+        lock (_requestListLock)
+        {
+            return _requestList.Select(req => req.Body).ToList();
+        }
     }
 
     public bool VerifyMessageReceived(string message, IDictionary<string, string> headers = null)

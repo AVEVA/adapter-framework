@@ -41,6 +41,7 @@ public class OmfWriterFactory : IOmfWriterFactory
     private readonly IApplicationManifest _applicationManifest;
     private readonly IEdgeEventProvider _edgeEventProvider;
     private readonly OmfAwaitableCoordinator _awaitableCoordinator;
+    private readonly OmfWriterRetryOptions _retryOptions;
 
     #endregion
 
@@ -56,6 +57,7 @@ public class OmfWriterFactory : IOmfWriterFactory
     /// <param name="compressor"><see cref="ICompressor"/> instance.</param>
     /// <param name="edgeEventProvider"><see cref="IEdgeEventProvider"/> instance.</param>
     /// <param name="awaitableCoordinator">Optional coordinator that data writers report attempts and dispositions to.</param>
+    /// <param name="retryOptions">Optional limits for giving up on a body that keeps failing; <see cref="OmfWriterRetryOptions.Default"/> when null.</param>
     public OmfWriterFactory(
         IEdgeDataProtector dataProtector,
         ISerializer serializer,
@@ -63,7 +65,8 @@ public class OmfWriterFactory : IOmfWriterFactory
         IApplicationManifest applicationManifest,
         ICompressor compressor = null,
         IEdgeEventProvider edgeEventProvider = null,
-        OmfAwaitableCoordinator awaitableCoordinator = null)
+        OmfAwaitableCoordinator awaitableCoordinator = null,
+        OmfWriterRetryOptions retryOptions = null)
     {
         _serializer = serializer;
         _compressor = compressor;
@@ -72,6 +75,7 @@ public class OmfWriterFactory : IOmfWriterFactory
         _applicationManifest = applicationManifest;
         _edgeEventProvider = edgeEventProvider;
         _awaitableCoordinator = awaitableCoordinator;
+        _retryOptions = retryOptions;
     }
 
     #endregion
@@ -118,7 +122,8 @@ public class OmfWriterFactory : IOmfWriterFactory
             omfWriterType,
             deviceStatusHandler,
             omfedgeEventProvider,
-            awaitableCoordinator);
+            awaitableCoordinator,
+            _retryOptions);
     }
 
     #endregion

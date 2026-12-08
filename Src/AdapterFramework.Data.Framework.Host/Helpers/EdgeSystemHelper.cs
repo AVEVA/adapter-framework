@@ -18,6 +18,7 @@ using System.Linq;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using AdapterFramework.Data.Framework.Abstractions.Constants;
+using AdapterFramework.Data.Framework.EndpointManager;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Utilities;
 using AdapterFramework.Data.Framework.Messages.Awaitable;
@@ -60,6 +61,23 @@ public static class EdgeSystemHelper
         }
 
         return maxActiveScopes;
+    }
+
+    internal static OmfWriterRetryOptions GetOmfWriterRetryOptions(IConfiguration configuration)
+    {
+        var giveUpAttempts = configuration.GetValue(ConfigurationConstants.OmfGiveUpAttemptsKey, OmfWriterRetryOptions.DefaultGiveUpAttempts);
+        if (giveUpAttempts < 0)
+        {
+            throw new ArgumentException($"Invalid OMF give-up attempts '{giveUpAttempts}' specified in appSettings file. It must be 0 (never give up) or more.");
+        }
+
+        var giveUpDuration = configuration.GetValue(ConfigurationConstants.OmfGiveUpDurationKey, OmfWriterRetryOptions.DefaultGiveUpDuration);
+        if (giveUpDuration < TimeSpan.Zero)
+        {
+            throw new ArgumentException($"Invalid OMF give-up duration '{giveUpDuration}' specified in appSettings file. It must not be negative.");
+        }
+
+        return new OmfWriterRetryOptions { GiveUpAttempts = giveUpAttempts, GiveUpDuration = giveUpDuration };
     }
 
     internal static void PerformSystemReset(IConfigurationProvider configurationProvider)
