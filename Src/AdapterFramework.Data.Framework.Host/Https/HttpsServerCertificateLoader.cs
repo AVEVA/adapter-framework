@@ -16,6 +16,7 @@ using System;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using AdapterFramework.Data.Framework.Host.Configuration;
 
@@ -58,10 +59,15 @@ internal sealed class HttpsServerCertificateLoader
 
             return validationResult;
         }
-        catch
+        catch (Exception ex)
         {
             certificate?.Dispose();
-            throw;
+            var failingCheck = configuration.Selector == HttpsCertificateSelector.FilePath
+                              && (string.IsNullOrWhiteSpace(configuration.Password) || IsPasswordError(ex))
+                ? "PasswordMissingOrInvalid"
+                : $"CertificateLoadException:{ex.GetType().Name}";
+
+            return new HttpsServerCertificateLoadResult(false, null, failingCheck, []);
         }
     }
 
@@ -109,5 +115,10 @@ internal sealed class HttpsServerCertificateLoader
 
         return new X509Certificate2(configuration.Path, configuration.Password,
             X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.Exportable);
+    }
+
+    private static bool IsPasswordError(Exception exception)
+    {
+        return exception is CryptographicException;
     }
 }
