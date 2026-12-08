@@ -40,6 +40,7 @@ public sealed class OmfWriterRetryOptions
 
     private readonly int _giveUpAttempts = DefaultGiveUpAttempts;
     private readonly TimeSpan _giveUpDuration = DefaultGiveUpDuration;
+    private readonly TimeProvider _timeProvider = TimeProvider.System;
 
     /// <summary>
     /// Gets the options the writer uses when none are given.
@@ -73,6 +74,20 @@ public sealed class OmfWriterRetryOptions
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(value, TimeSpan.Zero);
             _giveUpDuration = value;
+        }
+    }
+
+    /// <summary>
+    /// Gets the clock the writer uses to measure <see cref="GiveUpDuration"/>. Defaults to <see cref="TimeProvider.System"/>.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">The value is null.</exception>
+    public TimeProvider TimeProvider
+    {
+        get => _timeProvider;
+        init
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            _timeProvider = value;
         }
     }
 

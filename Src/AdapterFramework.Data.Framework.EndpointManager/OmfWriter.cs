@@ -45,8 +45,12 @@ public class OmfWriter : IOmfWriter
 {
     #region Constants
 
+    /// <summary>
+    /// The number of retries in one send of a body before the body is requeued.
+    /// </summary>
+    internal const int MaxBackoffRetryCount = 50;
+
     private const int MaxMetadataFilesCount = 3;
-    private const int MaxBackoffRetryCount = 50;
     private const string RequestNotRetriedMessage = "This request will not be retried. For more information, increase LogLevel to Debug and regenerate the request.";
     private const string PartiallyProcessedMessage = "The endpoint may have processed parts of the message successfully.";
     private const string BadRequestLogMessage = "Endpoint {0} returned \"Bad Request\" response, most likely indicating a malformed OMF message. No parts of this message were processed. " + RequestNotRetriedMessage;
@@ -61,7 +65,7 @@ public class OmfWriter : IOmfWriter
     private const string EndpointInErrorMessage = "No data from this adapter will be successfully processed by endpoint {Uri} until error is resolved.";
     private const string LeasedMessageDiscardedMessage = "A {MessageType} message sent to endpoint {Uri} had already been discarded from the buffer by retention. No other buffered message was removed.";
     private const string ContentRejectedLogMessage = "Endpoint {0} refused the message body itself (\"Payload Too Large\" or \"Unprocessable Content\"). Sending the same body again can't succeed. " + RequestNotRetriedMessage;
-    private const string BodyGivenUpMessage = "Gave up on a {MessageType} message of {BodySizeBytes} bytes sent to endpoint {Endpoint} after {Attempts} attempts since {FirstAttemptAtUtc:O}, {SuspectAttempts} of which returned {StatusCode}, a status that may be caused by the message's content. The message was removed from the buffer and the next message will be sent.";
+    private const string BodyGivenUpMessage = "Gave up on a {MessageType} message of {BodySizeBytes} bytes sent to endpoint {Endpoint} after {Attempts} attempts. {SuspectAttempts} of them returned {StatusCode}, a status that may be caused by the message's content, the first at {FirstSuspectAtUtc:O}. The message was removed from the buffer and the next message will be sent.";
 
     #endregion
 
@@ -101,7 +105,6 @@ public class OmfWriter : IOmfWriter
     private Guid? _cachedResponseBodyId;
     private BodyRetryState _metadataRetryState;
     private BodyRetryState _dataRetryState;
-    private BodyRetryState _currentRetryState;
 
     #endregion
 
@@ -212,6 +215,11 @@ public class OmfWriter : IOmfWriter
 
     /// <inheritdoc/>
     public Uri TargetUri => SanitizeTargetUri(_client.Uri);
+
+    /// <summary>
+    /// Gets the number of HTTP attempts made so far for the body at the head of the data queue, or 0 when none is in progress.
+    /// </summary>
+    internal int DataBodyAttempts => _dataRetryState?.Attempts ?? 0;
 
     /// <summary>
     /// Removes user info, query string and fragment, so acceptance results never expose credentials or tokens from the endpoint URL.
@@ -465,15 +473,13 @@ public class OmfWriter : IOmfWriter
         }
 
         var retryState = GetRetryState(message, queue);
-        _currentRetryState = retryState;
         EndpointResponse? finalResponse = null;
         try
         {
-            finalResponse = await SendBufferedMessageAsync(message);
+            finalResponse = await SendBufferedMessageAsync(message, retryState);
         }
         finally
         {
-            _currentRetryState = null;
             if (finalResponse is null)
             {
                 queue.Abandon(lease);
@@ -553,9 +559,8 @@ public class OmfWriter : IOmfWriter
     /// <param name="response">The endpoint response.</param>
     private void RecordAttemptOnRetryState(BodyRetryState state, EndpointResponse response)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _retryOptions.TimeProvider.GetUtcNow();
         state.Attempts++;
-        state.FirstAttemptAtUtc ??= now;
         state.LastStatusCode = response.StatusCode;
 
         if (!IsContentSuspect(response))
@@ -576,9 +581,9 @@ public class OmfWriter : IOmfWriter
                 state.BodySizeBytes,
                 _client.Uri,
                 state.Attempts,
-                state.FirstAttemptAtUtc.Value,
                 state.SuspectAttempts,
-                (int?)response.StatusCode);
+                (int?)response.StatusCode,
+                state.FirstSuspectAtUtc.Value);
         }
     }
 
@@ -606,8 +611,9 @@ public class OmfWriter : IOmfWriter
     /// Sends a buffered body, retrying failures and endpoint-requested delays.
     /// </summary>
     /// <param name="serializedMessage">The body to send.</param>
+    /// <param name="retryState">The body's retry state, which records each attempt and whether the writer gave up.</param>
     /// <returns>The response that decided the body's final state, or <c>null</c> when the body stays queued for another attempt.</returns>
-    private async Task<EndpointResponse?> SendBufferedMessageAsync(ISerializedOmfMessage serializedMessage)
+    private async Task<EndpointResponse?> SendBufferedMessageAsync(ISerializedOmfMessage serializedMessage, BodyRetryState retryState)
     {
         _messageType = serializedMessage.MessageType;
 
@@ -617,7 +623,7 @@ public class OmfWriter : IOmfWriter
         var retryDelays = Backoff.DecorrelatedJitterBackoffV2(_retryFirstDelay, fastFirst: false, retryCount: MaxBackoffRetryCount)
             .Select(s => TimeSpan.FromTicks(Math.Min(s.Ticks, _maxRetryDelay.Ticks)));
 
-        var defaultRetryPolicy = Policy.HandleResult<EndpointResponse>(r => r.ResponseStatus == ResponseStatusEnum.Fail && _currentRetryState?.GaveUp != true)
+        var defaultRetryPolicy = Policy.HandleResult<EndpointResponse>(r => r.ResponseStatus == ResponseStatusEnum.Fail && !retryState.GaveUp)
             .WaitAndRetryAsync(retryDelays);
         var endpointRequestedRetryPolicy = Policy.HandleResult<EndpointResponse>(r => r.ResponseStatus == ResponseStatusEnum.DelayRequired).WaitAndRetryAsync(MaxBackoffRetryCount,
             (x, endpointResponseDelegate, z) => endpointResponseDelegate.Result.Delay, async (x, y, z, a) => { await Task.CompletedTask; });
@@ -627,9 +633,10 @@ public class OmfWriter : IOmfWriter
         {
             try
             {
-                var response = await policy.ExecuteAsync(ct => SendMessageAndProcessResponseAsync(_messageType, body, serializedMessage, messageAction, omfVersion, ct),
+                var response = await policy.ExecuteAsync(
+                    ct => SendMessageAndProcessResponseAsync(_messageType, body, serializedMessage, retryState, messageAction, omfVersion, ct),
                     _writerCts.Token);
-                if (_currentRetryState?.GaveUp == true)
+                if (retryState.GaveUp)
                 {
                     _shouldRetry404 = true;
                     return response;
@@ -669,6 +676,7 @@ public class OmfWriter : IOmfWriter
         MessageType messageType,
         byte[] messageBody,
         ISerializedOmfMessage serializedMessage,
+        BodyRetryState retryState,
         MessageAction messageAction,
         OmfVersion omfVersion,
         CancellationToken cancellationToken)
@@ -677,12 +685,8 @@ public class OmfWriter : IOmfWriter
             && _awaitableCoordinator?.IsDeliveryPending(serializedMessageId, Id) == true;
         var response = await _client.SendMessageAsync(messageType, messageBody, messageAction, omfVersion, serializedMessage.PartitionKey, readReceipt, cancellationToken);
         HandleResponse(response, serializedMessage, true);
-        if (_currentRetryState is { } retryState)
-        {
-            RecordAttemptOnRetryState(retryState, response);
-        }
-
-        ReportAttempt(serializedMessage, response);
+        RecordAttemptOnRetryState(retryState, response);
+        ReportAttempt(serializedMessage, response, retryState);
         return response;
     }
 
@@ -820,11 +824,12 @@ public class OmfWriter : IOmfWriter
     /// </summary>
     /// <param name="message">The body that was sent.</param>
     /// <param name="response">The endpoint response.</param>
-    private void ReportAttempt(ISerializedOmfMessage message, EndpointResponse response)
+    /// <param name="retryState">The body's retry state.</param>
+    private void ReportAttempt(ISerializedOmfMessage message, EndpointResponse response, BodyRetryState retryState)
     {
         if (_awaitableCoordinator is null || message.SerializedMessageId is not { } serializedMessageId
             || response.ResponseStatus is not (ResponseStatusEnum.Fail or ResponseStatusEnum.DelayRequired)
-            || _currentRetryState?.GaveUp == true)
+            || retryState.GaveUp)
         {
             return;
         }
@@ -848,7 +853,7 @@ public class OmfWriter : IOmfWriter
             OmfReasonCode.RetriesExhausted,
             string.Create(
                 CultureInfo.InvariantCulture,
-                $"Gave up after {retryState.Attempts} attempts since {retryState.FirstAttemptAtUtc:O}; {retryState.SuspectAttempts} returned {(int?)retryState.LastStatusCode}, a status that may be caused by the body's content."));
+                $"Gave up after {retryState.Attempts} attempts. {retryState.SuspectAttempts} of them returned {(int?)retryState.LastStatusCode}, a status that may be caused by the body's content, the first at {retryState.FirstSuspectAtUtc:O}."));
         _awaitableCoordinator.RecordDisposition(serializedMessageId, Id, OmfDeliveryState.Rejected, retryState.LastStatusCode, reason);
     }
 
@@ -1016,8 +1021,6 @@ public class OmfWriter : IOmfWriter
         public int BodySizeBytes { get; }
 
         public int Attempts { get; set; }
-
-        public DateTimeOffset? FirstAttemptAtUtc { get; set; }
 
         public int SuspectAttempts { get; set; }
 

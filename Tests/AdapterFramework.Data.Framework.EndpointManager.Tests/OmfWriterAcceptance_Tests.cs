@@ -15,6 +15,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -365,7 +366,7 @@ public sealed class OmfWriterAcceptance_Tests : IDisposable
             _writer.SendMessage(message);
 
             // A third attempt proves the limit of 2 didn't give the body up; a refused localhost connection takes about 4 s on Windows.
-            Assert.True(SpinWait.SpinUntil(() => GetDataBodyAttempts() >= 3, TimeSpan.FromSeconds(60)));
+            Assert.True(SpinWait.SpinUntil(() => _writer.DataBodyAttempts >= 3, TimeSpan.FromSeconds(60)));
 
             var result = await scope.WaitForAcceptanceAsync(TimeSpan.Zero);
             Assert.Equal(OmfAcceptanceOutcome.TimedOut, result.Outcome);
@@ -413,6 +414,99 @@ public sealed class OmfWriterAcceptance_Tests : IDisposable
         }
 
         Assert.Equal(2, _endpoint.NumberOfTimesMessageReceived(PoisonBody));
+    }
+
+    /// <summary>
+    /// Attempt counts survive the requeue at the end of each backoff run, so a limit higher than one run's attempts still
+    /// gives the body up at exactly that limit.
+    /// </summary>
+    [Fact]
+    public async Task SendMessage_500BeyondOneBackoffRun_CountsSurviveRequeueAndGivenUpAtLimit()
+    {
+        const int GiveUpAttempts = OmfWriter.MaxBackoffRetryCount + 5;
+        _endpoint.SetHttpResponse(HttpStatusCode.Accepted);
+        _endpoint.SetPostResponseSelector(body => body == PoisonBody ? HttpStatusCode.InternalServerError : null);
+        _endpoint.StartListening();
+        _writer = CreateWriter(persistentBuffering: false, new OmfWriterRetryOptions { GiveUpAttempts = GiveUpAttempts, GiveUpDuration = TimeSpan.Zero });
+        UseShortRetryDelays();
+        var (poison, poisonMessage) = RegisterScopedBody(MessageType.Data, Encoding.UTF8.GetBytes(PoisonBody));
+        await using (poison)
+        {
+            _writer.SendMessage(poisonMessage);
+
+            var result = await poison.WaitForAcceptanceAsync(TimeSpan.FromSeconds(60));
+            Assert.Equal(OmfReasonCode.RetriesExhausted, result.Reason.Code);
+            Assert.Equal(GiveUpAttempts, _endpoint.NumberOfTimesMessageReceived(PoisonBody));
+        }
+    }
+
+    /// <summary>
+    /// The time limit counts from the body's first 500, not its first attempt: earlier 502s don't start the clock, and
+    /// the body is given up once enough time has passed since the first 500.
+    /// </summary>
+    [Fact]
+    public async Task SendMessage_500AfterOtherFailures_GiveUpDurationCountsFromFirst500()
+    {
+        var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var clock = new ManualTimeProvider(start);
+        var poisonStatus = (int)HttpStatusCode.BadGateway;
+        _endpoint.SetHttpResponse(HttpStatusCode.Accepted);
+        _endpoint.SetPostResponseSelector(body => body == PoisonBody ? (HttpStatusCode)Volatile.Read(ref poisonStatus) : null);
+        _endpoint.StartListening();
+        _writer = CreateWriter(persistentBuffering: false, new OmfWriterRetryOptions { GiveUpAttempts = 2, GiveUpDuration = TimeSpan.FromHours(1), TimeProvider = clock });
+        UseShortRetryDelays();
+        var (poison, poisonMessage) = RegisterScopedBody(MessageType.Data, Encoding.UTF8.GetBytes(PoisonBody));
+        await using (poison)
+        {
+            _writer.SendMessage(poisonMessage);
+            Assert.True(SpinWait.SpinUntil(() => _writer.DataBodyAttempts >= 2, CompletionWait));
+
+            // An hour after the first attempt, but the first 500 hasn't happened yet.
+            clock.Advance(TimeSpan.FromHours(1));
+            Volatile.Write(ref poisonStatus, (int)HttpStatusCode.InternalServerError);
+
+            // One attempt may already be in flight with a 502, so 4 more attempts include at least 3 500s, over the limit of 2.
+            var baseline = _writer.DataBodyAttempts;
+            Assert.True(SpinWait.SpinUntil(() => _writer.DataBodyAttempts >= baseline + 4, CompletionWait));
+            var pending = await poison.WaitForAcceptanceAsync(TimeSpan.Zero);
+            Assert.Equal(OmfAcceptanceOutcome.TimedOut, pending.Outcome);
+            Assert.Equal(HttpStatusCode.InternalServerError, Assert.Single(pending.Deliveries).LastStatusCode);
+            Assert.DoesNotContain(_logger.GetLogMessages(), entry => entry.LogMessage.StartsWith("Gave up", StringComparison.Ordinal));
+
+            clock.Advance(TimeSpan.FromHours(1));
+
+            var result = await poison.WaitForAcceptanceAsync(CompletionWait);
+            Assert.Equal(OmfReasonCode.RetriesExhausted, result.Reason.Code);
+            Assert.Contains(start.AddHours(1).ToString("O", CultureInfo.InvariantCulture), result.Reason.Message, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// A metadata body that always gets 500 is given up like a data body, and the data body behind it is then sent.
+    /// </summary>
+    [Fact]
+    public async Task SendMessage_500OnTypeUntilLimit_GivenUpAndDataSent()
+    {
+        _endpoint.SetHttpResponse(HttpStatusCode.Accepted);
+        _endpoint.SetPostResponseSelector(body => body == PoisonBody ? HttpStatusCode.InternalServerError : null);
+        _endpoint.StartListening();
+        _writer = CreateWriter(persistentBuffering: false, new OmfWriterRetryOptions { GiveUpAttempts = 2, GiveUpDuration = TimeSpan.Zero });
+        UseShortRetryDelays();
+        var (type, typeMessage) = RegisterScopedBody(MessageType.Type, Encoding.UTF8.GetBytes(PoisonBody));
+        var (data, dataMessage) = RegisterScopedBody(MessageType.Data, Encoding.UTF8.GetBytes(GoodBody1));
+        await using (type)
+        await using (data)
+        {
+            _writer.SendMessage(typeMessage);
+            _writer.SendMessage(dataMessage);
+
+            var typeResult = await type.WaitForAcceptanceAsync(CompletionWait);
+            Assert.Equal(OmfAcceptanceOutcome.Rejected, typeResult.Outcome);
+            Assert.Equal(OmfReasonCode.RetriesExhausted, typeResult.Reason.Code);
+            Assert.Equal(OmfAcceptanceOutcome.Accepted, (await data.WaitForAcceptanceAsync(CompletionWait)).Outcome);
+            Assert.Equal(new[] { PoisonBody, PoisonBody, GoodBody1 }, _endpoint.GetReceivedBodies());
+            Assert.Single(_logger.GetLogMessages(), entry => entry.LogLevel == LogLevel.Error && entry.LogMessage.StartsWith("Gave up on a TYPE message", StringComparison.Ordinal));
+        }
     }
 
     /// <summary>
@@ -510,13 +604,6 @@ public sealed class OmfWriterAcceptance_Tests : IDisposable
     private void SetWriterField(string name, object value) =>
         typeof(OmfWriter).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(_writer, value);
 
-    /// <summary>Reads how many attempts the writer has made for the body at the head of its data queue.</summary>
-    private int GetDataBodyAttempts()
-    {
-        var state = typeof(OmfWriter).GetField("_dataRetryState", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(_writer);
-        return state is null ? 0 : (int)state.GetType().GetProperty("Attempts")!.GetValue(state)!;
-    }
-
     /// <summary>
     /// Creates a data writer that reports to the coordinator.
     /// </summary>
@@ -543,5 +630,17 @@ public sealed class OmfWriterAcceptance_Tests : IDisposable
             null,
             _coordinator,
             retryOptions);
+    }
+
+    /// <summary>A clock that only moves when the test advances it.</summary>
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        private long _utcTicks;
+
+        public ManualTimeProvider(DateTimeOffset start) => _utcTicks = start.UtcTicks;
+
+        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _utcTicks), TimeSpan.Zero);
+
+        public void Advance(TimeSpan by) => Interlocked.Add(ref _utcTicks, by.Ticks);
     }
 }
