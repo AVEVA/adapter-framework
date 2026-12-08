@@ -200,8 +200,8 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             return;
         }
 
-        var daysUntilExpiry = (int)Math.Floor(remainingTime.TotalDays);
-        var hoursUntilExpiry = (int)Math.Floor(remainingTime.TotalHours);
+        var daysUntilExpiry = remainingTime.Days;
+        var hoursUntilExpiry = remainingTime.Hours;
 
         int? currentThreshold = null;
         foreach (var threshold in ExpirationWarningThresholdDays)
@@ -226,7 +226,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         }
 
         _logger.LogWarning(
-            "Certificate role AdapterEndpointCertificate expires in {DaysUntilExpiry} day(s) ({HoursUntilExpiry} hour(s)) on {ExpirationDate} (threshold {ThresholdDays} days).",
+            "Certificate role AdapterEndpointCertificate expires in {DaysUntilExpiry} day(s) and {HoursUntilExpiry} hour(s) on {ExpirationDate} (threshold {ThresholdDays} days).",
             daysUntilExpiry,
             hoursUntilExpiry,
             certificate.NotAfter,
