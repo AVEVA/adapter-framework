@@ -65,7 +65,8 @@ public class OmfWriter : IOmfWriter
     private const string EndpointInErrorMessage = "No data from this adapter will be successfully processed by endpoint {Uri} until error is resolved.";
     private const string LeasedMessageDiscardedMessage = "A {MessageType} message sent to endpoint {Uri} had already been discarded from the buffer by retention. No other buffered message was removed.";
     private const string ContentRejectedLogMessage = "Endpoint {0} refused the message body itself (\"Payload Too Large\" or \"Unprocessable Content\"). Sending the same body again can't succeed. " + RequestNotRetriedMessage;
-    private const string BodyGivenUpMessage = "Gave up on a {MessageType} message of {BodySizeBytes} bytes sent to endpoint {Endpoint} after {Attempts} attempts. {SuspectAttempts} of them returned {StatusCode}, a status that may be caused by the message's content, the first at {FirstSuspectAtUtc:O}. The message was removed from the buffer and the next message will be sent.";
+    private const string BodyGivenUpMessage = "Gave up on a {MessageType} message of {BodySizeBytes} bytes sent to endpoint {Endpoint} after {Attempts} attempts. {SuspectAttempts} of them returned {StatusCode}, a status that may be caused by the message's content, the first at {FirstSuspectAtUtc:O}. The message was removed from the buffer and the next message will be sent. The writer won't give up on another message until the endpoint accepts one.";
+    private const string GiveUpHeldMessage = "A {MessageType} message sent to endpoint {Endpoint} reached the give-up limits after {Attempts} attempts, but the writer already gave up on a message and the endpoint hasn't accepted any message since. The endpoint may be failing every message, so this message will be retried until the endpoint accepts a message.";
 
     #endregion
 
@@ -105,6 +106,10 @@ public class OmfWriter : IOmfWriter
     private Guid? _cachedResponseBodyId;
     private BodyRetryState _metadataRetryState;
     private BodyRetryState _dataRetryState;
+
+    // Cleared on a give-up and set again on any 2xx, so an endpoint that answers 500 to everything costs at most one body.
+    private bool _giveUpArmed = true;
+    private bool _giveUpHeldLogged;
 
     #endregion
 
@@ -555,6 +560,11 @@ public class OmfWriter : IOmfWriter
     /// <summary>
     /// Records one HTTP attempt on the current body's retry state and decides whether to give up on the body.
     /// </summary>
+    /// <remarks>
+    /// After a give-up, the writer doesn't give up on another body until the endpoint returns a 2xx for any body. A body
+    /// with bad content is still dropped, but an endpoint that answers 500 to everything can't drain the buffer one body
+    /// at a time.
+    /// </remarks>
     /// <param name="state">The body's retry state.</param>
     /// <param name="response">The endpoint response.</param>
     private void RecordAttemptOnRetryState(BodyRetryState state, EndpointResponse response)
@@ -563,6 +573,13 @@ public class OmfWriter : IOmfWriter
         state.Attempts++;
         state.LastStatusCode = response.StatusCode;
 
+        if (response.ResponseStatus == ResponseStatusEnum.Success)
+        {
+            _giveUpArmed = true;
+            _giveUpHeldLogged = false;
+            return;
+        }
+
         if (!IsContentSuspect(response))
         {
             return;
@@ -570,21 +587,39 @@ public class OmfWriter : IOmfWriter
 
         state.SuspectAttempts++;
         state.FirstSuspectAtUtc ??= now;
-        if (_retryOptions.GiveUpEnabled
-            && state.SuspectAttempts >= _retryOptions.GiveUpAttempts
-            && now - state.FirstSuspectAtUtc.Value >= _retryOptions.GiveUpDuration)
+        if (!_retryOptions.GiveUpEnabled
+            || state.SuspectAttempts < _retryOptions.GiveUpAttempts
+            || now - state.FirstSuspectAtUtc.Value < _retryOptions.GiveUpDuration)
         {
-            state.GaveUp = true;
-            _logger.LogError(
-                BodyGivenUpMessage,
-                OmfByteHttpClient.GetOmfMessageType(state.MessageType).ToString().ToUpperInvariant(),
-                state.BodySizeBytes,
-                _client.Uri,
-                state.Attempts,
-                state.SuspectAttempts,
-                (int?)response.StatusCode,
-                state.FirstSuspectAtUtc.Value);
+            return;
         }
+
+        if (!_giveUpArmed)
+        {
+            if (!_giveUpHeldLogged)
+            {
+                _giveUpHeldLogged = true;
+                _logger.LogWarning(
+                    GiveUpHeldMessage,
+                    OmfByteHttpClient.GetOmfMessageType(state.MessageType).ToString().ToUpperInvariant(),
+                    _client.Uri,
+                    state.Attempts);
+            }
+
+            return;
+        }
+
+        state.GaveUp = true;
+        _giveUpArmed = false;
+        _logger.LogError(
+            BodyGivenUpMessage,
+            OmfByteHttpClient.GetOmfMessageType(state.MessageType).ToString().ToUpperInvariant(),
+            state.BodySizeBytes,
+            _client.Uri,
+            state.Attempts,
+            state.SuspectAttempts,
+            (int?)response.StatusCode,
+            state.FirstSuspectAtUtc.Value);
     }
 
     private void CompleteLease(MessageLease<ISerializedOmfMessage> lease, BackedUpOmfMessageQueue queue)

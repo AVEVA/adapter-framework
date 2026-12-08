@@ -24,7 +24,8 @@ namespace AdapterFramework.Data.Framework.EndpointManager;
 /// The writer gives up only when both limits are reached: at least <see cref="GiveUpAttempts"/> such answers, and at
 /// least <see cref="GiveUpDuration"/> since the first one. Answers that mean the endpoint is down or busy, such as
 /// transport errors, timeouts, 401, 429, 502, 503, and 504, never count, so those bodies are retried until they're
-/// delivered.
+/// delivered. After giving up on a body, the writer doesn't give up on another one until the endpoint returns a 2xx for
+/// any body, so an endpoint that answers 500 to everything costs at most one body.
 /// </remarks>
 public sealed class OmfWriterRetryOptions
 {

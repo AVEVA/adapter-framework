@@ -17,6 +17,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -506,6 +507,48 @@ public sealed class OmfWriterAcceptance_Tests : IDisposable
             Assert.Equal(OmfAcceptanceOutcome.Accepted, (await data.WaitForAcceptanceAsync(CompletionWait)).Outcome);
             Assert.Equal(new[] { PoisonBody, PoisonBody, GoodBody1 }, _endpoint.GetReceivedBodies());
             Assert.Single(_logger.GetLogMessages(), entry => entry.LogLevel == LogLevel.Error && entry.LogMessage.StartsWith("Gave up on a TYPE message", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
+    /// After a give-up, a second body that always gets 500 isn't given up while the endpoint accepts nothing, because the
+    /// endpoint may be failing every body. Once the endpoint accepts any body, here a type on the metadata queue, the
+    /// writer may give up again.
+    /// </summary>
+    [Fact]
+    public async Task SendMessage_500OnConsecutiveBodies_SecondHeldUntilEndpointAcceptsABody()
+    {
+        const string SecondPoisonBody = "[\"poison2\"]";
+        _endpoint.SetHttpResponse(HttpStatusCode.Accepted);
+        _endpoint.SetPostResponseSelector(body => body is PoisonBody or SecondPoisonBody ? HttpStatusCode.InternalServerError : null);
+        _endpoint.StartListening();
+        _writer = CreateWriter(persistentBuffering: false, new OmfWriterRetryOptions { GiveUpAttempts = 2, GiveUpDuration = TimeSpan.Zero });
+        UseShortRetryDelays();
+        var (first, firstMessage) = RegisterScopedBody(MessageType.Data, Encoding.UTF8.GetBytes(PoisonBody));
+        var (second, secondMessage) = RegisterScopedBody(MessageType.Data, Encoding.UTF8.GetBytes(SecondPoisonBody));
+        var (type, typeMessage) = RegisterScopedBody(MessageType.Type, Encoding.UTF8.GetBytes(GoodBody1));
+        await using (first)
+        await using (second)
+        await using (type)
+        {
+            _writer.SendMessage(firstMessage);
+            _writer.SendMessage(secondMessage);
+
+            Assert.Equal(OmfReasonCode.RetriesExhausted, (await first.WaitForAcceptanceAsync(CompletionWait)).Reason.Code);
+
+            // Well past the limit of 2, so an armed writer would already have given the second body up.
+            Assert.True(SpinWait.SpinUntil(() => _endpoint.NumberOfTimesMessageReceived(SecondPoisonBody) >= 6, CompletionWait));
+            var held = await second.WaitForAcceptanceAsync(TimeSpan.Zero);
+            Assert.Equal(OmfAcceptanceOutcome.TimedOut, held.Outcome);
+            Assert.Equal(OmfReasonCode.Retrying, held.Reason.Code);
+            Assert.Single(_logger.GetLogMessages(), entry => entry.LogMessage.StartsWith("Gave up", StringComparison.Ordinal));
+            Assert.Single(_logger.GetLogMessages(), entry => entry.LogLevel == LogLevel.Warning && entry.LogMessage.StartsWith("A DATA message", StringComparison.Ordinal));
+
+            _writer.SendMessage(typeMessage);
+
+            Assert.Equal(OmfAcceptanceOutcome.Accepted, (await type.WaitForAcceptanceAsync(CompletionWait)).Outcome);
+            Assert.Equal(OmfReasonCode.RetriesExhausted, (await second.WaitForAcceptanceAsync(CompletionWait)).Reason.Code);
+            Assert.Equal(2, _logger.GetLogMessages().Count(entry => entry.LogLevel == LogLevel.Error && entry.LogMessage.StartsWith("Gave up on a DATA message", StringComparison.Ordinal)));
         }
     }
 
