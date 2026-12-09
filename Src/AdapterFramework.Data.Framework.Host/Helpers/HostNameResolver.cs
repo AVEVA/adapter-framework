@@ -38,7 +38,7 @@ internal static class HostNameResolver
         {   
             fqdn = Dns.GetHostEntry(shortName).HostName.TrimEnd('.');
         }
-        catch
+        catch (Exception e) when (e is SocketException or ArgumentException)
         {
             fqdn = null;
         }

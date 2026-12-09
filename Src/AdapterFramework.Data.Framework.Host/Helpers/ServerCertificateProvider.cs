@@ -14,6 +14,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using AdapterFramework.Data.Framework.Host.Configuration;
@@ -23,31 +24,38 @@ namespace AdapterFramework.Data.Framework.Host.Helpers;
 
 internal static class ServerCertificateProvider
 {
-    public static X509Certificate2 Resolve(ServerCertificateSettings settings, HostNameSet hostNames, ILogger logger)
+    public static ResolvedServerCertificate Resolve(ServerCertificateSettings settings, HostNameSet hostNames, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(hostNames);
 
-        X509Certificate2 customerCert = settings.SelectionMode switch
+        X509Certificate2 leaf;
+        X509Certificate2Collection intermediates;
+
+        switch (settings.SelectionMode)
         {
-            CertificateSelectionMode.Path =>
-              CreateFromPem(settings.Path, settings.KeyPath),
-            CertificateSelectionMode.Store =>
-              FindInStore(settings.StoreName, settings.StoreLocation, settings.Thumbprint),
-            _ => throw new ArgumentOutOfRangeException(nameof(settings), settings.SelectionMode, "Unknown server certificate selection mode")
-        };
+            case CertificateSelectionMode.Path:
+                (leaf, intermediates) = CreateFromPem(settings.Path, settings.KeyPath);
+                break;
+            case CertificateSelectionMode.Store:
+                leaf = FindInStore(settings.StoreName, settings.StoreLocation, settings.Thumbprint);
+                intermediates = new X509Certificate2Collection();
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(settings), settings.SelectionMode, "Unknown server certificate selection mode");
+        }
 
         try
         {
-            if (customerCert is not null)
+            if (leaf is not null)
             {
-                if (ServerCertificatePolicyValidator.ValidateRuntime(customerCert, hostNames, settings.ValidationMode, out List<string> errors, out List<string> warnings, allowUntrustedRoot: true))
+                if (ServerCertificatePolicyValidator.ValidateRuntime(leaf, hostNames, settings.ValidationMode, out List<string> errors, out List<string> warnings, allowUntrustedRoot: true, intermediates))
                 {
                     if (warnings.Count > 0)
                     {
                         logger.LogWarning("Server certificate is valid but has warnings: {Warnings}", string.Join(Environment.NewLine, warnings));
                     }
-                    return customerCert;
+                    return new ResolvedServerCertificate(leaf, intermediates);
                 }
                 else
                 {
@@ -61,28 +69,41 @@ internal static class ServerCertificateProvider
         }
         catch
         {
-            customerCert?.Dispose();
+            leaf?.Dispose();
+            foreach (var i in intermediates)
+            {
+                i.Dispose();
+            }
             throw;
         }
     }
 
-    public static X509Certificate2 CreateFromPem(string path, string keyPath)
+    public static (X509Certificate2 Leaf, X509Certificate2Collection Intermediates) CreateFromPem(string path, string keyPath)
     {
-        var pemCert = X509Certificate2.CreateFromPemFile(path, keyPath);
+        var pemLeaf = X509Certificate2.CreateFromPemFile(path, keyPath);
 
+        var bundle = new X509Certificate2Collection();
+        bundle.ImportFromPemFile(path);
+        var intermediates = new X509Certificate2Collection(bundle.Skip(1).ToArray());
+
+        X509Certificate2 leaf;
         if (!OperatingSystem.IsWindows())
         {
-            return pemCert;
+            leaf = pemLeaf;
+        }
+        else
+        {
+            try
+            {
+                leaf = X509CertificateLoader.LoadPkcs12(pemLeaf.Export(X509ContentType.Pkcs12), password: null);
+            }
+            finally
+            {
+                pemLeaf.Dispose();
+            }
         }
 
-        try
-        {
-            return X509CertificateLoader.LoadPkcs12(pemCert.Export(X509ContentType.Pkcs12), password: null);
-        }
-        finally
-        {
-            pemCert.Dispose();
-        }
+        return (leaf, intermediates);
     }
 
     public static X509Certificate2 FindInStore(StoreName storeName, StoreLocation storeLocation, string thumbprint)
@@ -100,14 +121,19 @@ internal static class ServerCertificateProvider
         using var store = new X509Store(storeName, storeLocation);
         store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
 
-        X509Certificate2Collection matches = store.Certificates.Find(X509FindType.FindByThumbprint, NormalizeThumbprint(thumbprint), validOnly: false);
+        X509Certificate2Collection all = store.Certificates;
+        X509Certificate2Collection matches = all.Find(X509FindType.FindByThumbprint, NormalizeThumbprint(thumbprint), validOnly: false);
+        X509Certificate2 result = matches.Count > 0 ? matches[0] : null;
 
-        if (matches.Count == 0)
+        foreach (X509Certificate2 cert in all.Concat(matches))
         {
-            return null;
+            if (!ReferenceEquals(cert, result))
+            {
+                cert.Dispose();
+            }
         }
 
-        return matches[0];
+        return result;
     }
 
     private static string NormalizeThumbprint(string thumbprint)

@@ -23,7 +23,7 @@ namespace AdapterFramework.Data.Framework.Host.Helpers;
 
 internal static class ServerCertificatePolicyValidator
 {
-    public static bool ValidateRuntime(X509Certificate2 certificate, HostNameSet hostNames, CertificateValidationMode validationMode, out List<string> errors, out List<string> warnings, bool allowUntrustedRoot = false)
+    public static bool ValidateRuntime(X509Certificate2 certificate, HostNameSet hostNames, CertificateValidationMode validationMode, out List<string> errors, out List<string> warnings, bool allowUntrustedRoot = false, X509Certificate2Collection intermediates = null)
     {
         ArgumentNullException.ThrowIfNull(certificate);
         ArgumentNullException.ThrowIfNull(hostNames);
@@ -63,8 +63,25 @@ internal static class ServerCertificatePolicyValidator
             return false;
         }
 
+        var keyUsage = certificate.Extensions.OfType<X509KeyUsageExtension>().FirstOrDefault();
+        if (keyUsage is not null && !keyUsage.KeyUsages.HasFlag(X509KeyUsageFlags.DigitalSignature))
+        {
+            errors.Add($"Certificate key usage '{keyUsage.KeyUsages}' doesn't include DigitalSignature, which TLS requires.");
+            return false;
+        }
+
+        if (!certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>().Any())
+        {
+            warnings.Add("Certificate has no Extended Key Usage extension; it is accepted for server authentication. Prefer a certificate with the Server Authentication (1.3.6.1.5.5.7.3.1) EKU.");
+        }
+                
         using var chain = new X509Chain();
         chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1")); // serverAuth
+
+        if (intermediates is not null && intermediates.Count > 0)
+        {
+            chain.ChainPolicy.ExtraStore.AddRange(intermediates);
+        };
 
         if (validationMode == CertificateValidationMode.AllowExpiredAndRevoked)
         {            
@@ -76,7 +93,7 @@ internal static class ServerCertificatePolicyValidator
             chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
             chain.ChainPolicy.RevocationMode = X509RevocationMode.Online;
         }
-
+                
         bool chainBuilt;
 
         try
@@ -94,7 +111,7 @@ internal static class ServerCertificatePolicyValidator
             if (validationMode == CertificateValidationMode.AllowExpiredAndRevoked)
             {
                 LogWarningsForAllowExpiredAndRevoked(chain, certificate, warnings);
-            }
+            }            
 
             return true;
         }
@@ -104,7 +121,9 @@ internal static class ServerCertificatePolicyValidator
             {
                 if (status.Status != X509ChainStatusFlags.NoError)
                 {
-                    errors.Add($"Chain status: {status.Status} - {status.StatusInformation.Trim()}");
+                    errors.Add(status.Status == X509ChainStatusFlags.NotValidForUsage
+                        ? "Certificate isn't valid for server authentication: its Extended Key Usage doesn't include Server Authentication (1.3.6.1.5.5.7.3.1)."
+                        : $"Chain status: {status.Status} - {status.StatusInformation.Trim()}");
                 }
             }
 
@@ -132,7 +151,7 @@ internal static class ServerCertificatePolicyValidator
                 if (returnTrue)
                 {
                     errors.Clear();
-                    warnings.Add("Certificate chain has an untrusted root.");
+                    warnings.Add("Certificate chain has an untrusted root.");                                        
                     return true;
                 }
             }

@@ -16,10 +16,13 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Net.Security;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -144,6 +147,11 @@ public static class SystemHost
             MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
 
             hostNames = HostNameResolver.Resolve();
+            if (hostNames.FQDN is null)
+            {
+                _systemLogger.LogWarning("Could not resolve the FQDN for {ShortName}. Using the short name for the base address and certificate name checks.", hostNames.ShortName);
+            }
+
             BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, hostNames.FQDN ?? hostNames.ShortName, Port);
         }
         catch (Exception e)
@@ -191,15 +199,20 @@ public static class SystemHost
                     }
                     catch (Exception e)
                     {
-                        throw new HostInitializationException("Critical error occurred while initializing the host.", e);
+                        throw new HostInitializationException("Failed to load the HTTPS server certificate.", e);
                     }
 
                     serverOptions.Listen(bindAddress, Port, listenOptions =>
                     {
-                        listenOptions.UseHttps(httpsOptions =>
+                        listenOptions.UseHttps(new TlsHandshakeCallbackOptions
                         {
-                            httpsOptions.ServerCertificateSelector = (_, _) => certRotationState.GetCurrentServerCertificate();
+                            OnConnection = _ => ValueTask.FromResult(new SslServerAuthenticationOptions
+                            {
+                                ServerCertificateContext = certRotationState.GetCurrentContext()
+                            })
                         });
+
+                        listenOptions.Protocols = HttpProtocols.Http1;
                     });
                 });                
             });

@@ -137,4 +137,28 @@ public class ServerCertificatePolicyValidator_Tests
 
         Assert.True(ok);
     }
+
+    [Fact]
+    public void ValidateRuntime_ClientAuthOnlyEku_Fails()
+    {
+        using var cert = CertificateFactory.Create(_dnsNames, ekuOid: "1.3.6.1.5.5.7.3.2");
+        var ok = ServerCertificatePolicyValidator.ValidateRuntime(
+            cert, CertificateFactory.HostNames("h", "h.example.com"),
+            CertificateValidationMode.AllowExpiredAndRevoked, out var errors, out _, allowUntrustedRoot: true);
+
+        Assert.False(ok);
+        Assert.Contains(errors, e => e.Contains("Extended Key Usage doesn't include Server Authentication", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ValidateRuntime_NoEku_SucceedsWithWarning()
+    {
+        using var cert = CertificateFactory.Create(_dnsNames, includeEku: false);
+        var ok = ServerCertificatePolicyValidator.ValidateRuntime(
+            cert, CertificateFactory.HostNames("h", "h.example.com"),
+            CertificateValidationMode.AllowExpiredAndRevoked, out _, out var warnings, allowUntrustedRoot: true);
+
+        Assert.True(ok);
+        Assert.Contains(warnings, w => w.Contains("Extended Key Usage", StringComparison.Ordinal));
+    }
 }

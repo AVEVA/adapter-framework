@@ -13,6 +13,8 @@
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 using System;
+using System.Linq;
+using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using Microsoft.Extensions.Logging;
@@ -22,8 +24,8 @@ namespace AdapterFramework.Data.Framework.Host.Helpers;
 // ToDo: Implement the certificate rotation. 
 internal sealed class CertificateRotationState
 {
-    private X509Certificate2 _currentCertificate;
-
+    private SslStreamCertificateContext _currentCertificateContext;
+    
     public static CertificateRotationState Initialize(ServerCertificateSettings serverCertificateSettings, HostNameSet hostNames, ILogger logger)
     {   
         if (serverCertificateSettings == null)
@@ -31,22 +33,28 @@ internal sealed class CertificateRotationState
             throw new InvalidOperationException("ApplicationSettings:Https:ServerCertificate is null.");
         }
 
-        var state = new CertificateRotationState
-        {
-            _currentCertificate = ServerCertificateProvider.Resolve(serverCertificateSettings, hostNames, logger)
-        };
+        var state = new CertificateRotationState();
 
-        logger.LogInformation("Server certificate loaded successfully. Subject: {Subject}, Thumbprint: {Thumbprint}, NotBefore: {NotBefore}, NotAfter: {NotAfter}",
-            state._currentCertificate.Subject,
-            state._currentCertificate.Thumbprint,
-            state._currentCertificate.NotBefore,
-            state._currentCertificate.NotAfter);        
+#pragma warning disable CA2000 // Dispose objects before losing scope. Justification: The SslStreamCertificateContext needs it.
+        var currentCert = ServerCertificateProvider.Resolve(serverCertificateSettings, hostNames, logger);
+#pragma warning restore
 
+        state._currentCertificateContext = SslStreamCertificateContext.Create(currentCert.Leaf, currentCert.Intermediates, offline: true);
+
+        var sanExt = currentCert.Leaf.Extensions.OfType<X509SubjectAlternativeNameExtension>().FirstOrDefault();
+
+        logger.LogInformation("Server certificate loaded successfully. Subject: {Subject}, SAN: {SANDnsNames}, Thumbprint: {Thumbprint}, NotBefore: {NotBefore}, NotAfter: {NotAfter}",
+            currentCert.Leaf.Subject,
+            string.Join(", ", sanExt.EnumerateDnsNames()),
+            currentCert.Leaf.Thumbprint,
+            currentCert.Leaf.NotBefore,
+            currentCert.Leaf.NotAfter);
+        
         return state;
     }
 
-    public X509Certificate2 GetCurrentServerCertificate()
+    public SslStreamCertificateContext GetCurrentContext()
     {
-        return _currentCertificate;
+        return _currentCertificateContext;
     }
 }

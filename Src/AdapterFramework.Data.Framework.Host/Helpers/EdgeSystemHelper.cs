@@ -68,6 +68,11 @@ public static class EdgeSystemHelper
                 throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to no IPv4 addresses.");
             }
 
+            if (resolvedAddresses.Length > 1)
+            {
+                throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to multiple IPv4 addresses ({string.Join(", ", resolvedAddresses.Select(a => a.ToString()))}). Specify a single IP address.");
+            }
+
             return resolvedAddresses[0];
         }
 
@@ -87,10 +92,15 @@ public static class EdgeSystemHelper
             throw new InvalidOperationException($"{ConfigurationConstants.ApplicationHttpsSettingsKey} is not configured.");
         }
 
+        if (httpsSettings.Port == 0)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationPortKey} is not configured.");
+        }
+
         var httpsPort = httpsSettings.Port;
         if (httpsPort < ConfigurationConstants.MinPortNumber || httpsPort > ConfigurationConstants.MaxPortNumber)
         {
-            throw new InvalidOperationException($"Invalid HTTPS port '{httpsPort}'. HTTPS port must be between {ConfigurationConstants.MinPortNumber} and {ConfigurationConstants.MaxPortNumber}.");
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationPortKey} '{httpsPort}' is invalid. It must be between {ConfigurationConstants.MinPortNumber} and {ConfigurationConstants.MaxPortNumber}.");
         }
 
         return httpsPort;

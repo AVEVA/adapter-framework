@@ -10,12 +10,13 @@ internal sealed class CertificateFactory
 {   
     public static X509Certificate2 Create(
         string[] dnsNames,
-        bool includeSan = true,
-        bool includeServerAuthEku = true,
+        bool includeSan = true,     
+        bool includeEku = true,
         DateTimeOffset? notBefore = null,
         DateTimeOffset? notAfter = null,
         bool includePrivateKey = true,
-        int keySize = 2048)
+        int keySize = 2048,
+        string ekuOid = "1.3.6.1.5.5.7.3.1" /* serverAuth */)
     {
         using var rsa = RSA.Create(keySize);
         var req = new CertificateRequest(
@@ -29,9 +30,9 @@ internal sealed class CertificateFactory
             req.CertificateExtensions.Add(san.Build());
         }
 
-        if (includeServerAuthEku)
+        if (includeEku)
         {
-            var oids = new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }; // serverAuth
+            var oids = new OidCollection { new Oid(ekuOid) };
             req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(oids, critical: false));
         }
 
