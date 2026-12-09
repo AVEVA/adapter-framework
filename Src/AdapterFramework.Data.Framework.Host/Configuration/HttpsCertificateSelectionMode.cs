@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: Apache-2.0
 namespace AdapterFramework.Data.Framework.Host.Configuration;
 
-internal enum HttpsCertificateSelector
+internal enum HttpsCertificateSelectionMode
 {
     StoreThumbprint,
     FilePath,

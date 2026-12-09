@@ -16,11 +16,13 @@ namespace AdapterFramework.Data.Framework.Host.Configuration;
 
 internal class HttpsServerCertificateConfiguration
 {
-    public HttpsCertificateSelector Selector { get; set; } = HttpsCertificateSelector.StoreThumbprint;
+    public HttpsCertificateSelectionMode SelectionMode { get; set; } = HttpsCertificateSelectionMode.StoreThumbprint;
 
     public string Thumbprint { get; set; }
 
     public string Path { get; set; }
+
+    public string KeyPath { get; set; }
 
     public string Password { get; set; }
 

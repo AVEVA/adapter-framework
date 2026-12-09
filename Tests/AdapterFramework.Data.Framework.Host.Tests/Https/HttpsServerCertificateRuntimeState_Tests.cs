@@ -64,7 +64,7 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectorKey] = nameof(HttpsCertificateSelector.FilePath),
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(HttpsCertificateSelectionMode.FilePath),
             [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
             [ConfigurationConstants.HttpsServerCertificatePasswordKey] = fixture.Password,
             [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(HttpsServerCertificateValidationMode.AllowExpiredAndRevoked),
@@ -96,7 +96,7 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectorKey] = nameof(HttpsCertificateSelector.FilePath),
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(HttpsCertificateSelectionMode.FilePath),
             [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
             [ConfigurationConstants.HttpsServerCertificatePasswordKey] = fixture.Password,
             [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(HttpsServerCertificateValidationMode.AllowExpiredAndRevoked),

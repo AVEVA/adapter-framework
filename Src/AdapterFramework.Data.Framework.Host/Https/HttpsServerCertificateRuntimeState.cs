@@ -158,21 +158,21 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
                 {
                     _logger.LogInformation(
                         "HTTPS listener recovered after certificate availability failure. Configured certificate for selector {Selector} is now active.",
-                        certificateConfiguration.Selector);
+                        certificateConfiguration.SelectionMode);
                 }
 
                 if (wasServingLastKnownGood)
                 {
                     _logger.LogInformation(
                         "Configured HTTPS certificate for selector {Selector} was validated and activated, replacing last-known-good for new connections.",
-                        certificateConfiguration.Selector);
+                        certificateConfiguration.SelectionMode);
                 }
 
                 if (!string.Equals(previousThumbprint, loadResult.Certificate?.Thumbprint, StringComparison.InvariantCultureIgnoreCase))
                 {
                     _logger.LogInformation(
                         "HTTPS certificate update applied for selector {Selector}. Active certificate thumbprint is now {Thumbprint}.",
-                        certificateConfiguration.Selector,
+                        certificateConfiguration.SelectionMode,
                         loadResult.Certificate?.Thumbprint);
                 }
 
@@ -183,7 +183,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
                         continue;
                     }
 
-                    _logger.LogWarning("HTTPS certificate warning for selector {Selector}: {WarningCheck}.", certificateConfiguration.Selector, warning);
+                    _logger.LogWarning("HTTPS certificate warning for selector {Selector}: {WarningCheck}.", certificateConfiguration.SelectionMode, warning);
                 }
 
                 LogExpirationWarnings(loadResult.Certificate, _utcNowProvider());
@@ -192,7 +192,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             }
 
             _logger.LogWarning("HTTPS configured certificate is invalid. Selector: {Selector}. Failing check: {FailingCheck}.",
-                certificateConfiguration.Selector,
+                certificateConfiguration.SelectionMode,
                 loadResult.FailureCheck);
 
             if (IsLastKnownGoodUsable(certificateConfiguration))
@@ -200,7 +200,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
                 _activeCertificate = _lastKnownGoodCertificate;
                 _isServingLastKnownGood = true;
                 _logger.LogWarning("Serving last-known-good HTTPS certificate for selector {Selector}. Resolve configuration issues within appsettings.json and/or point to a replacement certificate in the Thumbprint or Path setting.",
-                    certificateConfiguration.Selector);
+                    certificateConfiguration.SelectionMode);
                 _isUnavailable = false;
                 LogExpirationWarnings(_lastKnownGoodCertificate, _utcNowProvider());
                 return;
@@ -314,15 +314,15 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
     {
         var defaultConfiguration = new HttpsServerCertificateConfiguration();
 
-        var selector = defaultConfiguration.Selector;
-        var selectorValue = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateSelectorKey);
-        if (!TryParseDefinedEnum(selectorValue, defaultConfiguration.Selector, out selector))
+        var selectionMode = defaultConfiguration.SelectionMode;
+        var selectionModeValue = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateSelectionModeKey);
+        if (!TryParseDefinedEnum(selectionModeValue, defaultConfiguration.SelectionMode, out selectionMode))
         {
             _logger.LogWarning(
-                "Invalid HTTPS certificate selector value '{SelectorValue}' configured at {SelectorKey}. Falling back to default selector {DefaultSelector}.",
-                selectorValue,
-                ConfigurationConstants.HttpsServerCertificateSelectorKey,
-                defaultConfiguration.Selector);
+                "Invalid HTTPS certificate selection mode value '{SelectionModeValue}' configured at {SelectionModeKey}. Falling back to default selection mode {DefaultSelectionMode}.",
+                selectionModeValue,
+                ConfigurationConstants.HttpsServerCertificateSelectionModeKey,
+                defaultConfiguration.SelectionMode);
         }
 
         var validationMode = defaultConfiguration.ValidationMode;
@@ -338,9 +338,10 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
 
         return new HttpsServerCertificateConfiguration
         {
-            Selector = selector,
+            SelectionMode = selectionMode,
             Thumbprint = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateThumbprintKey),
             Path = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificatePathKey),
+            KeyPath = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateKeyPathKey),
             Password = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificatePasswordKey),
             StoreName = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateStoreNameKey) ?? defaultConfiguration.StoreName,
             StoreLocation = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateStoreLocationKey) ?? defaultConfiguration.StoreLocation,
@@ -370,7 +371,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
 
     private void ConfigureCertificateFileWatcher(HttpsServerCertificateConfiguration configuration)
     {
-        if (configuration.Selector != HttpsCertificateSelector.FilePath
+        if (configuration.SelectionMode != HttpsCertificateSelectionMode.FilePath
             || string.IsNullOrWhiteSpace(configuration.Path))
         {
             DisposeCertificateWatcher();

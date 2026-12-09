@@ -38,16 +38,16 @@ internal sealed class HttpsServerCertificateLoader
         X509Certificate2 certificate = null;
         try
         {
-            switch (configuration.Selector)
+            switch (configuration.SelectionMode)
             {
-                case HttpsCertificateSelector.StoreThumbprint:
+                case HttpsCertificateSelectionMode.StoreThumbprint:
                     certificate = LoadByThumbprint(configuration);
                     break;
-                case HttpsCertificateSelector.FilePath:
+                case HttpsCertificateSelectionMode.FilePath:
                     certificate = LoadByFile(configuration);
                     break;
                 default:
-                    return new HttpsServerCertificateLoadResult(false, null, $"UnsupportedSelector:{configuration.Selector}", []);
+                    return new HttpsServerCertificateLoadResult(false, null, $"UnsupportedSelector:{configuration.SelectionMode}", []);
             }
 
             var validationResult = HttpsServerCertificateValidator.Validate(configuration, certificate, utcNow);
@@ -62,7 +62,8 @@ internal sealed class HttpsServerCertificateLoader
         catch (Exception ex)
         {
             certificate?.Dispose();
-            var failingCheck = configuration.Selector == HttpsCertificateSelector.FilePath
+            var failingCheck = configuration.SelectionMode == HttpsCertificateSelectionMode.FilePath
+                              && string.IsNullOrWhiteSpace(configuration.KeyPath)
                               && (string.IsNullOrWhiteSpace(configuration.Password) || IsPasswordError(ex))
                 ? "PasswordMissingOrInvalid"
                 : $"CertificateLoadException:{ex.GetType().Name}";
@@ -103,7 +104,14 @@ internal sealed class HttpsServerCertificateLoader
             return null;
         }
 
-        return new X509Certificate2(matchingCertificate.Export(X509ContentType.Pfx));
+        try
+        {
+            return new X509Certificate2(matchingCertificate.Export(X509ContentType.Pfx));
+        }
+        catch (CryptographicException)
+        {
+            return matchingCertificate;
+        }
     }
 
     private static X509Certificate2 LoadByFile(HttpsServerCertificateConfiguration configuration)
@@ -113,8 +121,28 @@ internal sealed class HttpsServerCertificateLoader
             return null;
         }
 
-        return new X509Certificate2(configuration.Path, configuration.Password,
-            X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.Exportable);
+        if (!string.IsNullOrWhiteSpace(configuration.KeyPath))
+        {
+            if (!File.Exists(configuration.KeyPath))
+            {
+                return null;
+            }
+
+            return X509Certificate2.CreateFromPemFile(configuration.Path, configuration.KeyPath);
+        }
+
+        var storageFlags = OperatingSystem.IsWindows()
+            ? X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.Exportable
+            : X509KeyStorageFlags.EphemeralKeySet | X509KeyStorageFlags.Exportable;
+
+        try
+        {
+            return new X509Certificate2(configuration.Path, configuration.Password, storageFlags);
+        }
+        catch (CryptographicException) when (!OperatingSystem.IsWindows())
+        {
+            return new X509Certificate2(configuration.Path, configuration.Password);
+        }
     }
 
     private static bool IsPasswordError(Exception exception)
