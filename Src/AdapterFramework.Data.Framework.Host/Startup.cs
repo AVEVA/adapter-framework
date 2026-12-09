@@ -81,16 +81,19 @@ public class Startup
     private IEnumerable<Type> _sinkImplementations;
     private IEnumerable<Type> _adapterImplementations;
     private IEnumerable<Type> _edgeServiceImplementations;
+    private ILogManager _logManager;
     private bool _authenticationEnabled = true;
 
     #endregion
 
     #region Public Methods
 
-    public Startup(IConfiguration appSettingsConfiguration)
+    public Startup(IConfiguration appSettingsConfiguration, ILogManager logManager)
     {
         ThrowHelper.ThrowIfArgumentNull(appSettingsConfiguration, nameof(appSettingsConfiguration));
+        ThrowHelper.ThrowIfArgumentNull(logManager, nameof(logManager));
         _appSettingsConfiguration = appSettingsConfiguration;
+        _logManager = logManager;
     }
 
     public void ConfigureServices(IServiceCollection services)
@@ -132,18 +135,16 @@ public class Startup
             });
         });
 
-        var logManager = new LogManager(_configurationProvider);
-
-        // Here are configuration provider, system logger, and log manager that will be registered.
-        // These are created here rather than by DI because they're needed .
-        var edgeSystemLogger = logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
+        // Here is the system logger that will be registered.
+        // This is created here rather than by DI because it is needed.
+        var edgeSystemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
 
         if (SystemHost.EnforceBetaTimeout)
         {
             EdgeSystemHelper.ExitWhenBetaTimeoutExpired(SystemHost.BetaTimeoutDate, edgeSystemLogger);
         }
 
-        var loggerConfigurator = logManager.GetLoggerConfigurator(EdgeSystemConstants.SystemLogSourceName);
+        var loggerConfigurator = _logManager.GetLoggerConfigurator(EdgeSystemConstants.SystemLogSourceName);
         var componentIdService = new ComponentIdService(_configurationProvider, applicationManifest);
 
         // Register services for objects already instantiated
@@ -154,7 +155,7 @@ public class Startup
         // Otherwise they should use ILogManager and get their logger from that.
         services.AddSingleton(edgeSystemLogger);
         services.AddSingleton(loggerConfigurator);
-        services.AddSingleton<ILogManager>(logManager);
+        services.AddSingleton<ILogManager>(_logManager);
         services.AddSingleton<IComponentIdService>(componentIdService);
 
         // Register services for classes that do not require explicit instantiation
@@ -261,7 +262,7 @@ public class Startup
         var componentRegistrationDependencies = new Dictionary<Type, object>()
         {
             { typeof(ILogger), edgeSystemLogger },
-            { typeof(ILogManager), logManager },
+            { typeof(ILogManager), _logManager },
             { typeof(IConfigurationProvider), _configurationProvider },
             { typeof(IComponentIdService), componentIdService },
         };
@@ -346,7 +347,12 @@ public class Startup
             return ConfigurationConstants.AuthModeEnum.None;
         }
 
-        return Enum.TryParse(authenticationMode, true, out ConfigurationConstants.AuthModeEnum parsed)
+        var parsedSuccessfully = Enum.TryParse(
+            authenticationMode,
+            true,
+            out ConfigurationConstants.AuthModeEnum parsed);
+
+        return parsedSuccessfully && Enum.IsDefined(parsed)
             ? parsed
             : null;
     }

@@ -27,6 +27,7 @@ using Microsoft.Extensions.Options;
 using AdapterFramework.Data.DataModel;
 using AdapterFramework.Data.Framework.Abstractions.Configuration;
 using AdapterFramework.Data.Framework.Abstractions.Constants;
+using AdapterFramework.Data.Framework.Abstractions.Logging;
 using AdapterFramework.Data.Framework.Common.Helpers;
 using AdapterFramework.Data.Framework.ConfigurationProvider;
 using AdapterFramework.Data.Framework.Extensions;
@@ -47,6 +48,7 @@ public static class SystemHost
     private const long MaxRequestBodySizeBytes = 64_000_000;
     private static IConfiguration _configuration;
     private static string _loggingDirectoryPath;
+    private static LogManager _logManager;
     private static ILogger _systemLogger;
     private static ILogger _aspNetLogger;
 
@@ -91,7 +93,8 @@ public static class SystemHost
 
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
-        _systemLogger = new LogManager(configurationProvider).GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
+        _logManager = new LogManager(configurationProvider);
+        _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
 
         try
         {
@@ -127,11 +130,11 @@ public static class SystemHost
             if (ex.InnerException is AddressInUseException)
             {
                 // We don't want to restart in this case, so the exception is only logged.
-                _aspNetLogger?.LogCritical(ex.InnerException, "Specified port is already in use.");
+                _systemLogger?.LogCritical(ex.InnerException, "Specified port is already in use.");
                 return;
             }
 
-            _aspNetLogger?.LogCritical(ex, "Unexpected exception occurred.");
+            _systemLogger?.LogCritical(ex, "Unexpected exception occurred.");
             throw;
         }
     }
@@ -171,13 +174,12 @@ public static class SystemHost
             })
             .ConfigureAppConfiguration((_, configurationBuilder) =>
             {
-                // Single source of truth: appsettings(.<instance>).json + startup arguments, as resolved before host creation.
-                configurationBuilder.Sources.Clear();
+                // Configuration from appsettings(.<instance>).json + startup arguments, as resolved before host creation.
                 configurationBuilder.AddConfiguration(_configuration);
             })
             .ConfigureWebHostDefaults(webBuilder =>
             {
-                webBuilder.UseStartup<Startup>();
+                webBuilder.UseStartup(context => new Startup(context.Configuration, _logManager));
                 webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
                 webBuilder.UseUrls(string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, EdgeSystemHelper.GetBindAddress(_configuration), EdgeSystemHelper.GetPortNumber(_configuration)));
                 webBuilder.ConfigureKestrel(serverOptions =>

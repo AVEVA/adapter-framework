@@ -136,11 +136,11 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
         }
 
         // Fail if the local group name or SID is not specified
-        if (string.IsNullOrWhiteSpace(options.Kerberos.LocalGroup.Name))
+        if (string.IsNullOrWhiteSpace(options.Kerberos?.LocalGroup?.Name))
         {
             return FailValidation($"{ConfigurationConstants.KerberosLocalGroupNameKey} is required on Windows.");
         }
-        if (string.IsNullOrWhiteSpace(options.Kerberos.LocalGroup.Sid))
+        if (string.IsNullOrWhiteSpace(options.Kerberos?.LocalGroup?.Sid))
         {
             return FailValidation(
                 $"{ConfigurationConstants.KerberosLocalGroupSidKey} is required on Windows.");

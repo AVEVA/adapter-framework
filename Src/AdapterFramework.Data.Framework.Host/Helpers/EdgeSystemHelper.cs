@@ -59,7 +59,7 @@ public static class EdgeSystemHelper
 
         if (string.IsNullOrWhiteSpace(bindAddress))
         {
-            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} is not configured.");
+            throw new ApplicationSettingsException($"{ConfigurationConstants.ApplicationBindAddressKey} is not configured.");
         }
 
         bindAddress = bindAddress.Trim();
@@ -73,12 +73,12 @@ public static class EdgeSystemHelper
             }
             catch (Exception ex)
             {
-                throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' is not a valid IP address and could not be resolved as a hostname.", ex);
+                throw new ApplicationSettingsException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' is not a valid IP address and could not be resolved as a hostname.", ex);
             }
 
             if (resolvedAddresses == null || resolvedAddresses.Length == 0)
             {
-                throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to no IPv4 addresses.");
+                throw new ApplicationSettingsException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to no IPv4 addresses.");
             }
 
             return resolvedAddresses[0];
@@ -86,7 +86,7 @@ public static class EdgeSystemHelper
 
         if (ip.AddressFamily != AddressFamily.InterNetwork)
         {
-            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' must be an IPv4 address.");
+            throw new ApplicationSettingsException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' must be an IPv4 address.");
         }
 
         return ip;
