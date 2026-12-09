@@ -199,7 +199,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             {
                 _activeCertificate = _lastKnownGoodCertificate;
                 _isServingLastKnownGood = true;
-                _logger.LogWarning("Serving last-known-good HTTPS certificate for selector {Selector}. Update ApplicationSettings:Https:ServerCertificate:Thumbprint in appsettings.json to point to the replacement certificate.",
+                _logger.LogWarning("Serving last-known-good HTTPS certificate for selector {Selector}. Resolve configuration issues within appsettings.json and/or point to a replacement certificate in the Thumbprint or Path setting.",
                     certificateConfiguration.Selector);
                 _isUnavailable = false;
                 LogExpirationWarnings(_lastKnownGoodCertificate, _utcNowProvider());
