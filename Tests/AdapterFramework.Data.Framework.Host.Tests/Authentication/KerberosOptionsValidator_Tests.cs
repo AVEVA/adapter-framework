@@ -14,7 +14,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Runtime.Versioning;
+using System.Security.Principal;
 using AdapterFramework.Data.Framework.Host.Authentication;
+using AdapterFramework.Data.Framework.Host.Tests.Helpers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -77,6 +80,43 @@ public class KerberosOptionsValidator_Tests
             StringComparison.OrdinalIgnoreCase);
     }
 
+    [WindowsFact]
+    [SupportedOSPlatform("windows")]
+    public void Validate_MissingLocalGroup_Fails()
+    {
+        var options = new AccessAdapterAuthorizationOptions();
+        options.Kerberos.LocalGroup.Name = "AdapterFramework-Missing";
+        options.Kerberos.LocalGroup.Sid = "S-1-5-21-1";
+        var localGroupLookup = new Mock<Func<string, WindowsLocalGroupDetails>>();
+        localGroupLookup
+            .Setup(lookup => lookup(options.Kerberos.LocalGroup.Name))
+            .Returns((WindowsLocalGroupDetails)null);
+
+        var result = Validate(options, localGroupLookup.Object);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("does not exist", result.FailureMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [WindowsFact]
+    [SupportedOSPlatform("windows")]
+    public void Validate_LocalGroupSidMismatch_Fails()
+    {
+        var options = new AccessAdapterAuthorizationOptions();
+        options.Kerberos.LocalGroup.Name = "Adapter API Users";
+        options.Kerberos.LocalGroup.Sid = "S-1-1-0";
+        var localGroupLookup = new Mock<Func<string, WindowsLocalGroupDetails>>();
+        localGroupLookup
+            .Setup(lookup => lookup(options.Kerberos.LocalGroup.Name))
+            .Returns(new WindowsLocalGroupDetails(
+                new SecurityIdentifier("S-1-5-21-1-1-1-1"),
+                hasMembers: true));
+
+        var result = Validate(options, localGroupLookup.Object);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("SID does not match", result.FailureMessage, StringComparison.OrdinalIgnoreCase);
+    }
 
     private static ValidateOptionsResult Validate(
         AccessAdapterAuthorizationOptions options,
