@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -15,6 +15,9 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Principal;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using AdapterFramework.Data.Framework.Abstractions.Constants;
@@ -50,6 +53,45 @@ public static class EdgeSystemHelper
         return portNumber;
     }
 
+    internal static IPAddress GetBindAddress(IConfiguration configuration)
+    {
+        var bindAddress = configuration.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey);
+
+        if (string.IsNullOrWhiteSpace(bindAddress))
+        {
+            throw new ApplicationSettingsException($"{ConfigurationConstants.ApplicationBindAddressKey} is not configured.");
+        }
+
+        bindAddress = bindAddress.Trim();
+
+        if (!IPAddress.TryParse(bindAddress, out IPAddress? ip))
+        {
+            IPAddress[] resolvedAddresses = null;
+            try
+            {
+                resolvedAddresses = Dns.GetHostAddresses(bindAddress, AddressFamily.InterNetwork);
+            }
+            catch (Exception ex)
+            {
+                throw new ApplicationSettingsException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' is not a valid IP address and could not be resolved as a hostname.", ex);
+            }
+
+            if (resolvedAddresses == null || resolvedAddresses.Length == 0)
+            {
+                throw new ApplicationSettingsException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to no IPv4 addresses.");
+            }
+
+            return resolvedAddresses[0];
+        }
+
+        if (ip.AddressFamily != AddressFamily.InterNetwork)
+        {
+            throw new ApplicationSettingsException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' must be an IPv4 address.");
+        }
+
+        return ip;
+    }
+
     internal static int GetMaxActiveAwaitableScopes(IConfiguration configuration)
     {
         var maxActiveScopes = configuration.GetValue(ConfigurationConstants.MaxActiveAwaitableScopesKey, OmfAwaitableCoordinator.DefaultMaxActiveScopes);
@@ -60,6 +102,36 @@ public static class EdgeSystemHelper
         }
 
         return maxActiveScopes;
+    }
+
+    internal static void LogKerberosServiceAccountHint(ILogger logger, string hostName)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var accountName = identity.Name;
+            if (string.IsNullOrWhiteSpace(accountName) || IsMachineManagedAccount(identity, accountName))
+            {
+                return;
+            }
+
+            logger.LogWarning(
+                "The service is running as {AccountName}. To enable Kerberos for {HostName}, register the expected SPN with: setspn -S HTTP/{HostName} {AccountName}",
+                accountName,
+                hostName,
+                hostName,
+                accountName);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Failed to determine running service account. Exception: {Exception}", ex);
+            return;
+        }
     }
 
     internal static void PerformSystemReset(IConfigurationProvider configurationProvider)
@@ -106,6 +178,16 @@ public static class EdgeSystemHelper
         {
             configurationProvider.DeleteConfiguration(EdgeSystemConstants.SystemComponentId, EdgeSystemConstants.SystemLevelResetMarkerFile);
         }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static bool IsMachineManagedAccount(WindowsIdentity identity, string accountName)
+    {
+        return identity.User?.IsWellKnown(WellKnownSidType.LocalSystemSid) == true
+            || identity.User?.IsWellKnown(WellKnownSidType.NetworkServiceSid) == true
+            || identity.User?.IsWellKnown(WellKnownSidType.LocalServiceSid) == true
+            || accountName.StartsWith(@"NT SERVICE\", StringComparison.OrdinalIgnoreCase)
+            || accountName.StartsWith(@"NT AUTHORITY\", StringComparison.OrdinalIgnoreCase);
     }
 
     #endregion

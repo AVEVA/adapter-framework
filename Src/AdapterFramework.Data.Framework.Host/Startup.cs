@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -14,6 +14,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using AdapterFramework.Data.Framework.Abstractions.Administration;
@@ -29,11 +30,6 @@ using AdapterFramework.Data.Framework.Abstractions.MessageProcessing;
 using AdapterFramework.Data.Framework.Abstractions.Security;
 using AdapterFramework.Data.Framework.Abstractions.Services;
 using AdapterFramework.Data.Framework.CancellationTokenService;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.Server.Kestrel.Core;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using AdapterFramework.Data.Framework.Common;
 using AdapterFramework.Data.Framework.Common.Security;
 using AdapterFramework.Data.Framework.ComponentIdProvider;
@@ -45,6 +41,7 @@ using AdapterFramework.Data.Framework.DataProtector;
 using AdapterFramework.Data.Framework.Diagnostics;
 using AdapterFramework.Data.Framework.EndpointManager;
 using AdapterFramework.Data.Framework.Extensions;
+using AdapterFramework.Data.Framework.Host.Authentication;
 using AdapterFramework.Data.Framework.Host.ComponentServices;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Helpers;
@@ -55,6 +52,15 @@ using AdapterFramework.Data.Framework.MessageProcessor;
 using AdapterFramework.Data.Framework.Messages.Awaitable;
 using AdapterFramework.Data.Framework.Registry;
 using AdapterFramework.Data.Framework.Serialization;
+using Microsoft.AspNetCore.Authentication.Negotiate;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using IConfigurationProvider = AdapterFramework.Data.Framework.Abstractions.Configuration.IConfigurationProvider;
 
 namespace AdapterFramework.Data.Framework.Host;
@@ -71,13 +77,24 @@ public class Startup
     #region Private Fields
 
     private JsonConfigurationProvider _configurationProvider;
+    private readonly IConfiguration _appSettingsConfiguration;
     private IEnumerable<Type> _sinkImplementations;
     private IEnumerable<Type> _adapterImplementations;
     private IEnumerable<Type> _edgeServiceImplementations;
+    private ILogManager _logManager;
+    private bool _authenticationEnabled = true;
 
     #endregion
 
     #region Public Methods
+
+    public Startup(IConfiguration appSettingsConfiguration, ILogManager logManager)
+    {
+        ThrowHelper.ThrowIfArgumentNull(appSettingsConfiguration, nameof(appSettingsConfiguration));
+        ThrowHelper.ThrowIfArgumentNull(logManager, nameof(logManager));
+        _appSettingsConfiguration = appSettingsConfiguration;
+        _logManager = logManager;
+    }
 
     public void ConfigureServices(IServiceCollection services)
     {
@@ -103,6 +120,7 @@ public class Startup
         services.Configure<KestrelServerOptions>(options =>
         {
             options.AllowSynchronousIO = true;
+            options.ConfigureEndpointDefaults(o => o.Protocols = HttpProtocols.Http1);
         });
 
         services.AddSingleton<IRequestMetricsTracker, RequestMetricsTracker>();
@@ -117,18 +135,16 @@ public class Startup
             });
         });
 
-        var logManager = new LogManager(_configurationProvider);
-
-        // Here are configuration provider, system logger, and log manager that will be registered.
-        // These are created here rather than by DI because they're needed .
-        var edgeSystemLogger = logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
+        // Here is the system logger that will be registered.
+        // This is created here rather than by DI because it is needed.
+        var edgeSystemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
 
         if (SystemHost.EnforceBetaTimeout)
         {
             EdgeSystemHelper.ExitWhenBetaTimeoutExpired(SystemHost.BetaTimeoutDate, edgeSystemLogger);
         }
 
-        var loggerConfigurator = logManager.GetLoggerConfigurator(EdgeSystemConstants.SystemLogSourceName);
+        var loggerConfigurator = _logManager.GetLoggerConfigurator(EdgeSystemConstants.SystemLogSourceName);
         var componentIdService = new ComponentIdService(_configurationProvider, applicationManifest);
 
         // Register services for objects already instantiated
@@ -139,7 +155,7 @@ public class Startup
         // Otherwise they should use ILogManager and get their logger from that.
         services.AddSingleton(edgeSystemLogger);
         services.AddSingleton(loggerConfigurator);
-        services.AddSingleton<ILogManager>(logManager);
+        services.AddSingleton<ILogManager>(_logManager);
         services.AddSingleton<IComponentIdService>(componentIdService);
 
         // Register services for classes that do not require explicit instantiation
@@ -166,8 +182,74 @@ public class Startup
         services.AddSingleton<IEdgeDataProtector>(x => x.GetRequiredService<SecretsManager>());
         services.AddSingleton<ISecretsManager>(x => x.GetRequiredService<SecretsManager>());
 
+        // Set up Authentication and Authorization
+        var authenticationMode = _appSettingsConfiguration.GetValue<string>(ConfigurationConstants.AuthModeKey);
+        AuthorizationPolicy accessAdapterPolicy = null;
+
+        ConfigurationConstants.AuthModeEnum? authenticationModeEnum =
+            ParseAuthenticationMode(authenticationMode);
+        switch (authenticationModeEnum)
+        {
+            case ConfigurationConstants.AuthModeEnum.Kerberos:
+                // Read Kerberos settings from appsettings and startup arguments
+                var accessAdapterSection = _appSettingsConfiguration.GetSection(AccessAdapterAuthorizationOptions.SectionName);
+
+                // Add singletons for startup validation and authorization
+                services.AddSingleton<IValidateOptions<AccessAdapterAuthorizationOptions>,
+                    KerberosOptionsStartupValidator>();
+                services.AddSingleton<IGroupMembershipEvaluator, WindowsGroupMembershipEvaluator>();
+                services.AddSingleton<
+                    IAuthorizationHandler,
+                    AccessAdapterAuthorizationHandler>();
+
+                services.AddOptions<AccessAdapterAuthorizationOptions>()
+                    .Configure(options => BindAccessAdapterOptions(options, accessAdapterSection))
+                    .ValidateOnStart();
+
+                accessAdapterPolicy = CreateAccessAdapterPolicy();
+                _authenticationEnabled = true;
+
+                // Register Negotiate (Kerberos with NTLM fallback) authentication
+                services
+                    .AddAuthentication(NegotiateDefaults.AuthenticationScheme)
+                    .AddNegotiate(options =>
+                    {
+                        options.PersistKerberosCredentials = false;
+                        options.PersistNtlmCredentials = false;
+
+                        options.Events.OnAuthenticated = context =>
+                        {
+                            return Task.CompletedTask;
+                        };
+                    });
+
+                services.AddAuthorization(options =>
+                {
+                    options.AddPolicy(
+                        ConfigurationConstants.DefaultAuthorizationPolicy,
+                        accessAdapterPolicy);
+
+                    options.DefaultPolicy = accessAdapterPolicy;
+                    options.FallbackPolicy = accessAdapterPolicy;
+                });
+                break;
+            case ConfigurationConstants.AuthModeEnum.None:
+                var bindAddr = EdgeSystemHelper.GetBindAddress(_appSettingsConfiguration);
+                if (!HostHelper.IsLoopback(bindAddr))
+                {
+                    throw new ApplicationSettingsException("\"None\" authentication mode is only supported on loopback-only binds. Please add an authentication method or update your bind address.");
+                }
+                else
+                {
+                    _authenticationEnabled = false;
+                }
+                break;
+            default:
+                throw new ApplicationSettingsException($"Unsupported value '{authenticationMode}' for '{ConfigurationConstants.AuthModeKey}'. Supported values: {ConfigurationConstants.AuthModeEnum.Kerberos}.");
+        }
+
         // Add System configuration controller
-        var mvcBuilder = services.AddMvc(option => option.EnableEndpointRouting = false);
+        var mvcBuilder = services.AddMvc();
         mvcBuilder.AddApplicationPart(typeof(SystemConfigurationController).Assembly);
         mvcBuilder.AddJsonOptions(options =>
         {
@@ -180,7 +262,7 @@ public class Startup
         var componentRegistrationDependencies = new Dictionary<Type, object>()
         {
             { typeof(ILogger), edgeSystemLogger },
-            { typeof(ILogManager), logManager },
+            { typeof(ILogManager), _logManager },
             { typeof(IConfigurationProvider), _configurationProvider },
             { typeof(IComponentIdService), componentIdService },
         };
@@ -215,6 +297,14 @@ public class Startup
         services.AddHostedService<HostedComponentsService>();
     }
 
+    internal static AuthorizationPolicy CreateAccessAdapterPolicy()
+    {
+        return new AuthorizationPolicyBuilder()
+            .RequireAuthenticatedUser()
+            .AddRequirements(new AccessAdapterRequirement())
+            .Build();
+    }
+
     // This method gets called by the runtime. Use this method to configure the HTTP request pipeline.
     public void Configure(IApplicationBuilder app)
     {
@@ -226,19 +316,62 @@ public class Startup
 
         app.UseCors();
 
+        app.UseRouting();
+        if (_authenticationEnabled)
+        {
+            app.UseAuthentication();
+            app.UseAuthorization();
+        }
+
         // Invoke UseComponent method to allow components to perform custom setup
         Services.Use(app, _sinkImplementations);
         Services.Use(app, _adapterImplementations);
         Services.Use(app, _edgeServiceImplementations);
 
-        RegisterSystemAdministrationActions(app.ApplicationServices.GetRequiredService<IRuntimeAdministrationRegistry>());
+        app.UseEndpoints(endpoints =>
+        {
+            endpoints.MapControllers();
+        });
 
-        app.UseMvc();
+        RegisterSystemAdministrationActions(app.ApplicationServices.GetRequiredService<IRuntimeAdministrationRegistry>());
     }
 
     #endregion
 
     #region Private Methods
+
+    private static ConfigurationConstants.AuthModeEnum? ParseAuthenticationMode(string authenticationMode)
+    {
+        if (string.IsNullOrWhiteSpace(authenticationMode))
+        {
+            return ConfigurationConstants.AuthModeEnum.None;
+        }
+
+        var parsedSuccessfully = Enum.TryParse(
+            authenticationMode,
+            true,
+            out ConfigurationConstants.AuthModeEnum parsed);
+
+        return parsedSuccessfully && Enum.IsDefined(parsed)
+            ? parsed
+            : null;
+    }
+
+    private static void BindAccessAdapterOptions(AccessAdapterAuthorizationOptions options, IConfigurationSection accessAdapterSection)
+    {
+        try
+        {
+            accessAdapterSection.Bind(
+                options,
+                bindOptions => bindOptions.ErrorOnUnknownConfiguration = true);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApplicationSettingsException(
+                $"Invalid configuration in '{AccessAdapterAuthorizationOptions.SectionName}'.",
+                ex);
+        }
+    }
 
     private static async Task FailFastAsync()
     {
