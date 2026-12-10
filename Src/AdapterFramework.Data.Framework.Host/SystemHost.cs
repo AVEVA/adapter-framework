@@ -49,6 +49,7 @@ public static class SystemHost
     private const long MaxRequestBodySizeBytes = 64_000_000;
     private static IConfiguration _configuration;
     private static string _loggingDirectoryPath;
+    private static LogManager _logManager;
     private static ILogger _systemLogger;
     private static ILogger _aspNetLogger;
 
@@ -91,7 +92,8 @@ public static class SystemHost
 
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
-        _systemLogger = new LogManager(configurationProvider).GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
+        _logManager = new LogManager(configurationProvider);
+        _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
 
         try
         {
@@ -172,7 +174,7 @@ public static class SystemHost
             })
             .ConfigureWebHostDefaults(webBuilder =>
             {
-                webBuilder.UseStartup<Startup>();
+                webBuilder.UseStartup(context => new Startup(context.Configuration, _logManager));
                 webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
                 webBuilder.ConfigureLogging((logging) =>
                 {
