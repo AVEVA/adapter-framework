@@ -25,6 +25,38 @@ namespace AdapterFramework.Data.Framework.Host.Tests.Https;
 public class HttpsServerCertificateLoader_Tests
 {
     [Fact]
+    public void TryLoad_UnsupportedSelectionMode_ReturnsUnsupportedSelector()
+    {
+        var configuration = new HttpsServerCertificateConfiguration
+        {
+            SelectionMode = (HttpsCertificateSelectionMode)999,
+        };
+
+        var result = HttpsServerCertificateLoader.TryLoad(configuration, DateTime.UtcNow);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("UnsupportedSelector:999", result.FailureCheck);
+    }
+
+    [Fact]
+    public void TryLoad_StoreThumbprint_WhenNotFound_ReturnsCertificateNotFound()
+    {
+        var configuration = new HttpsServerCertificateConfiguration
+        {
+            SelectionMode = HttpsCertificateSelectionMode.Store,
+            Thumbprint = Guid.NewGuid().ToString("N"),
+            StoreName = nameof(StoreName.My),
+            StoreLocation = nameof(StoreLocation.CurrentUser),
+            ValidationMode = HttpsServerCertificateValidationMode.AllowExpiredAndRevoked,
+        };
+
+        var result = HttpsServerCertificateLoader.TryLoad(configuration, DateTime.UtcNow);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("CertificateNotFound", result.FailureCheck);
+    }
+
+    [Fact]
     public void TryLoad_FilePathWithoutKeyPath_ReturnsCertificateNotFound()
     {
         using var fixture = new TestCertificateFixture();
