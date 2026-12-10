@@ -40,10 +40,10 @@ internal sealed class HttpsServerCertificateLoader
         {
             switch (configuration.SelectionMode)
             {
-                case HttpsCertificateSelectionMode.StoreThumbprint:
+                case HttpsCertificateSelectionMode.Store:
                     certificate = LoadByThumbprint(configuration);
                     break;
-                case HttpsCertificateSelectionMode.FilePath:
+                case HttpsCertificateSelectionMode.Path:
                     certificate = LoadByFile(configuration);
                     break;
                 default:
@@ -62,11 +62,7 @@ internal sealed class HttpsServerCertificateLoader
         catch (Exception ex)
         {
             certificate?.Dispose();
-            var failingCheck = configuration.SelectionMode == HttpsCertificateSelectionMode.FilePath
-                              && string.IsNullOrWhiteSpace(configuration.KeyPath)
-                              && (string.IsNullOrWhiteSpace(configuration.Password) || IsPasswordError(ex))
-                ? "PasswordMissingOrInvalid"
-                : $"CertificateLoadException:{ex.GetType().Name}";
+            var failingCheck = $"CertificateLoadException:{ex.GetType().Name}";
 
             return new HttpsServerCertificateLoadResult(false, null, failingCheck, []);
         }
@@ -121,32 +117,11 @@ internal sealed class HttpsServerCertificateLoader
             return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(configuration.KeyPath))
+        if (string.IsNullOrWhiteSpace(configuration.KeyPath) || !File.Exists(configuration.KeyPath))
         {
-            if (!File.Exists(configuration.KeyPath))
-            {
-                return null;
-            }
-
-            return X509Certificate2.CreateFromPemFile(configuration.Path, configuration.KeyPath);
+            return null;
         }
 
-        var storageFlags = OperatingSystem.IsWindows()
-            ? X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.Exportable
-            : X509KeyStorageFlags.EphemeralKeySet | X509KeyStorageFlags.Exportable;
-
-        try
-        {
-            return new X509Certificate2(configuration.Path, configuration.Password, storageFlags);
-        }
-        catch (CryptographicException) when (!OperatingSystem.IsWindows())
-        {
-            return new X509Certificate2(configuration.Path, configuration.Password);
-        }
-    }
-
-    private static bool IsPasswordError(Exception exception)
-    {
-        return exception is CryptographicException;
+        return X509Certificate2.CreateFromPemFile(configuration.Path, configuration.KeyPath);
     }
 }

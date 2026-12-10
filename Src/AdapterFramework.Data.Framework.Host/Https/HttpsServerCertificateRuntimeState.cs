@@ -342,7 +342,6 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             Thumbprint = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateThumbprintKey),
             Path = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificatePathKey),
             KeyPath = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateKeyPathKey),
-            Password = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificatePasswordKey),
             StoreName = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateStoreNameKey) ?? defaultConfiguration.StoreName,
             StoreLocation = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateStoreLocationKey) ?? defaultConfiguration.StoreLocation,
             ValidationMode = validationMode,
@@ -371,7 +370,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
 
     private void ConfigureCertificateFileWatcher(HttpsServerCertificateConfiguration configuration)
     {
-        if (configuration.SelectionMode != HttpsCertificateSelectionMode.FilePath
+        if (configuration.SelectionMode != HttpsCertificateSelectionMode.Path
             || string.IsNullOrWhiteSpace(configuration.Path))
         {
             DisposeCertificateWatcher();

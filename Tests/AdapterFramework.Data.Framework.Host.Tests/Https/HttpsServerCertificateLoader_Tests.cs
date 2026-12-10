@@ -25,22 +25,20 @@ namespace AdapterFramework.Data.Framework.Host.Tests.Https;
 public class HttpsServerCertificateLoader_Tests
 {
     [Fact]
-    public void TryLoad_FilePathPfx_ReturnsSuccess()
+    public void TryLoad_FilePathWithoutKeyPath_ReturnsCertificateNotFound()
     {
         using var fixture = new TestCertificateFixture();
         var configuration = new HttpsServerCertificateConfiguration
         {
-            SelectionMode = HttpsCertificateSelectionMode.FilePath,
-            Path = fixture.PfxPath,
-            Password = fixture.Password,
+            SelectionMode = HttpsCertificateSelectionMode.Path,
+            Path = fixture.PemPath,
             ValidationMode = HttpsServerCertificateValidationMode.AllowExpiredAndRevoked,
         };
 
         var result = HttpsServerCertificateLoader.TryLoad(configuration, DateTime.UtcNow);
 
-        Assert.True(result.IsSuccess);
-        Assert.NotNull(result.Certificate);
-        Assert.True(result.Certificate.HasPrivateKey);
+        Assert.False(result.IsSuccess);
+        Assert.Equal("CertificateNotFound", result.FailureCheck);
     }
 
     [Fact]
@@ -49,7 +47,7 @@ public class HttpsServerCertificateLoader_Tests
         using var fixture = new TestCertificateFixture();
         var configuration = new HttpsServerCertificateConfiguration
         {
-            SelectionMode = HttpsCertificateSelectionMode.FilePath,
+            SelectionMode = HttpsCertificateSelectionMode.Path,
             Path = fixture.PemPath,
             KeyPath = fixture.KeyPath,
             ValidationMode = HttpsServerCertificateValidationMode.AllowExpiredAndRevoked,
@@ -72,13 +70,9 @@ public class HttpsServerCertificateLoader_Tests
             WorkingDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(WorkingDirectory);
 
-            Password = "adapter-framework-password";
             _privateKey = RSA.Create(2048);
             var request = new CertificateRequest("CN=AdapterFrameworkHostLoaderTest", _privateKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             _certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
-
-            PfxPath = Path.Combine(WorkingDirectory, "server.pfx");
-            File.WriteAllBytes(PfxPath, _certificate.Export(X509ContentType.Pfx, Password));
 
             PemPath = Path.Combine(WorkingDirectory, "server.pem");
             KeyPath = Path.Combine(WorkingDirectory, "server.key");
@@ -88,13 +82,9 @@ public class HttpsServerCertificateLoader_Tests
 
         public string WorkingDirectory { get; }
 
-        public string PfxPath { get; }
-
         public string PemPath { get; }
 
         public string KeyPath { get; }
-
-        public string Password { get; }
 
         public void Dispose()
         {

@@ -64,9 +64,9 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(HttpsCertificateSelectionMode.FilePath),
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(HttpsCertificateSelectionMode.Path),
             [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificatePasswordKey] = fixture.Password,
+            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
             [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(HttpsServerCertificateValidationMode.AllowExpiredAndRevoked),
         };
 
@@ -96,9 +96,9 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(HttpsCertificateSelectionMode.FilePath),
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(HttpsCertificateSelectionMode.Path),
             [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificatePasswordKey] = fixture.Password,
+            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
             [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(HttpsServerCertificateValidationMode.AllowExpiredAndRevoked),
         };
 
@@ -133,16 +133,20 @@ public class HttpsServerCertificateRuntimeState_Tests
         {
             WorkingDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(WorkingDirectory);
-            Password = "adapter-framework-password";
 
-            using var certificate = CreateSelfSignedCertificate(notBefore, notAfter);
-            CertificatePath = Path.Combine(WorkingDirectory, "server.pfx");
-            File.WriteAllBytes(CertificatePath, certificate.Export(X509ContentType.Pfx, Password));
+            using var privateKey = RSA.Create(2048);
+            var request = new CertificateRequest("CN=AdapterFrameworkHostTest", privateKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var certificate = request.CreateSelfSigned(notBefore, notAfter);
+
+            CertificatePath = Path.Combine(WorkingDirectory, "server.pem");
+            KeyPath = Path.Combine(WorkingDirectory, "server.key");
+            File.WriteAllText(CertificatePath, certificate.ExportCertificatePem());
+            File.WriteAllText(KeyPath, privateKey.ExportPkcs8PrivateKeyPem());
         }
 
         public string CertificatePath { get; }
 
-        public string Password { get; }
+        public string KeyPath { get; }
 
         public string WorkingDirectory { get; }
 

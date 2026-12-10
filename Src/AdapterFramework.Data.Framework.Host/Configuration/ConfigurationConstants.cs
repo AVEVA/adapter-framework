@@ -26,7 +26,6 @@ internal static class ConfigurationConstants
     internal const string HttpsServerCertificateThumbprintKey = "ApplicationSettings:Https:ServerCertificate:Thumbprint";
     internal const string HttpsServerCertificatePathKey = "ApplicationSettings:Https:ServerCertificate:Path";
     internal const string HttpsServerCertificateKeyPathKey = "ApplicationSettings:Https:ServerCertificate:KeyPath";
-    internal const string HttpsServerCertificatePasswordKey = "ApplicationSettings:Https:ServerCertificate:Password";
     internal const string HttpsServerCertificateStoreNameKey = "ApplicationSettings:Https:ServerCertificate:StoreName";
     internal const string HttpsServerCertificateStoreLocationKey = "ApplicationSettings:Https:ServerCertificate:StoreLocation";
     internal const string HttpsServerCertificateValidationModeKey = "ApplicationSettings:Https:ServerCertificate:ValidationMode";

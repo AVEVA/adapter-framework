@@ -16,6 +16,6 @@ namespace AdapterFramework.Data.Framework.Host.Configuration;
 
 internal enum HttpsCertificateSelectionMode
 {
-    StoreThumbprint,
-    FilePath,
+    Store,
+    Path,
 }
