@@ -127,23 +127,42 @@ internal static class ServerCertificatePolicyValidator
                 }
             }
 
+            bool returnTrue = false;
+            bool partialChain = false;
+            bool untrustedRoot = false;
+
+            if (chain.ChainStatus.Length == 1 &&
+                chain.ChainStatus.First().Status == X509ChainStatusFlags.PartialChain)            
+            {
+                partialChain = true;
+                returnTrue = true;  // Allow partial chain
+            }
+
             if (allowUntrustedRoot)
             {
-                bool returnTrue = false;
-
                 if (chain.ChainStatus.Length == 1 &&
                     chain.ChainStatus.First().Status == X509ChainStatusFlags.UntrustedRoot)
                 {
+                    untrustedRoot = true;
                     returnTrue = true;
                 }
                 else if (validationMode == CertificateValidationMode.AllowExpiredAndRevoked)
                 {
+                    LogWarningsForAllowExpiredAndRevoked(chain, certificate, warnings);
+
                     var statusOtherThanNotTimeValidOrRevoked = chain.ChainStatus.Where(s => s.Status != X509ChainStatusFlags.Revoked && s.Status != X509ChainStatusFlags.NotTimeValid).ToList();
 
                     if (statusOtherThanNotTimeValidOrRevoked.Count == 1 &&
                         statusOtherThanNotTimeValidOrRevoked.First().Status == X509ChainStatusFlags.UntrustedRoot)
                     {
-                        LogWarningsForAllowExpiredAndRevoked(chain, certificate, warnings);
+                        untrustedRoot = true;
+                        returnTrue = true;
+                    }
+
+                    if (statusOtherThanNotTimeValidOrRevoked.Count == 1 &&
+                        statusOtherThanNotTimeValidOrRevoked.First().Status == X509ChainStatusFlags.PartialChain)
+                    {
+                        partialChain = true;
                         returnTrue = true;
                     }
                 }
@@ -151,7 +170,17 @@ internal static class ServerCertificatePolicyValidator
                 if (returnTrue)
                 {
                     errors.Clear();
-                    warnings.Add("Certificate chain has an untrusted root.");                                        
+
+                    if (untrustedRoot)
+                    {
+                        warnings.Add($"Chain status: {X509ChainStatusFlags.UntrustedRoot}. Certificate chain has an untrusted root.");
+                    }                                   
+
+                    if (partialChain)
+                    {
+                        warnings.Add($"Chain status: {X509ChainStatusFlags.PartialChain}. Certificate has a partial chain.");
+                    }
+
                     return true;
                 }
             }
@@ -251,7 +280,7 @@ internal static class ServerCertificatePolicyValidator
 
             if (chain.ChainStatus.Any(s => s.Status == X509ChainStatusFlags.NotTimeValid))
             {
-                warnings.Add($"The certificate is not within its validity period. NotAfter: {certificate.NotAfter}, NotBefore: {certificate.NotBefore}");
+                warnings.Add($"Chain status: {X509ChainStatusFlags.NotTimeValid}. The certificate is not within its validity period. NotAfter: {certificate.NotAfter}, NotBefore: {certificate.NotBefore}");
             }
         }
     }

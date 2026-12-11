@@ -136,7 +136,7 @@ internal static class ServerCertificateProvider
         return result;
     }
 
-    private static string NormalizeThumbprint(string thumbprint)
+    internal static string NormalizeThumbprint(string thumbprint)
     {
         if (string.IsNullOrEmpty(thumbprint))
         {

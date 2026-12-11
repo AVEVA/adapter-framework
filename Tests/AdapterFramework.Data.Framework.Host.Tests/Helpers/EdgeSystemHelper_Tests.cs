@@ -14,13 +14,14 @@
 // SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Net;
-using Microsoft.Extensions.Configuration;
+using System.Security.Cryptography.X509Certificates;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Helpers;
 using AdapterFramework.Data.Framework.Messages.Awaitable;
+using Microsoft.Extensions.Configuration;
 using Xunit;
-using System.Globalization;
 
 namespace AdapterFramework.Data.Framework.Host.Tests.Helpers;
 
@@ -134,6 +135,43 @@ public class EdgeSystemHelper_Tests
         var configuration = CreateConfiguration("1", "0.0.0.0", httpsPort: httpsPort);
         
         Assert.Throws<InvalidOperationException>(() => EdgeSystemHelper.GetHttpsPort(configuration));
+    }
+
+    [Fact]
+    public void GetServerCertificateSettings_FieldsOmitted_UsesDefaults()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                [ConfigurationConstants.ApplicationHttpsSettingsKey + ":ServerCertificate:Thumbprint"] = "81A8910388C258B611FAF5602BD67F8460D6D1C7",
+            })
+            .Build();
+
+        var settings = EdgeSystemHelper.GetServerCertificateSettings(configuration);
+
+        Assert.Equal(CertificateSelectionMode.Store, settings.SelectionMode);
+        Assert.Equal(StoreName.My, settings.StoreName);
+        Assert.Equal(StoreLocation.LocalMachine, settings.StoreLocation);
+        Assert.Equal(CertificateValidationMode.AllowExpiredAndRevoked, settings.ValidationMode);
+    }
+
+    [Fact]
+    public void GetServerCertificateSettings_EnumNames_Bind()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                [ConfigurationConstants.ApplicationHttpsSettingsKey + ":ServerCertificate:SelectionMode"] = "path",
+                [ConfigurationConstants.ApplicationHttpsSettingsKey + ":ServerCertificate:StoreLocation"] = "CurrentUser",
+                [ConfigurationConstants.ApplicationHttpsSettingsKey + ":ServerCertificate:ValidationMode"] = "Strict",
+            })
+            .Build();
+
+        var settings = EdgeSystemHelper.GetServerCertificateSettings(configuration);
+
+        Assert.Equal(CertificateSelectionMode.Path, settings.SelectionMode);
+        Assert.Equal(StoreLocation.CurrentUser, settings.StoreLocation);
+        Assert.Equal(CertificateValidationMode.Strict, settings.ValidationMode);
     }
 
     private static IConfiguration CreateConfiguration(string maxActiveScopes, string bindAddress = "0.0.0.0", int httpsPort = 5590) =>
