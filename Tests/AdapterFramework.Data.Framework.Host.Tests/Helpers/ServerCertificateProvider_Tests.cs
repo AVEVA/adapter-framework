@@ -18,9 +18,10 @@ using System.Linq;
 using System.Security.Cryptography.X509Certificates;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Helpers;
-using AdapterFramework.Data.Framework.Host.Tests.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+
+namespace AdapterFramework.Data.Framework.Host.Tests.Helpers;
 
 public sealed class ServerCertificateProvider_Tests : IDisposable
 {
