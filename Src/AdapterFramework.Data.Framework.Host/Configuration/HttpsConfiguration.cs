@@ -12,21 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
-using System;
-using System.Security.Cryptography.X509Certificates;
+namespace AdapterFramework.Data.Framework.Host.Configuration;
 
-namespace AdapterFramework.Data.Framework.Host.Helpers;
-
-internal sealed record ResolvedServerCertificate(
-    X509Certificate2 Leaf,
-    X509Certificate2Collection Intermediates) : IDisposable
+internal class HttpsConfiguration
 {
-    public void Dispose()
-    {
-        Leaf.Dispose();
-        foreach (var i in Intermediates)
-        {
-            i.Dispose();
-        }
-    }
+    public ServerCertificateSettings ServerCertificate { get; set; } = new();
 }

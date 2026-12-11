@@ -22,6 +22,15 @@ internal static class ConfigurationConstants
     internal const string ApplicationHttpsSettingsKey = "ApplicationSettings:Https";
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
+    internal const string HttpsConfigurationSection = "ApplicationSettings:Https";
+    internal const string HttpsServerCertificateSection = "ApplicationSettings:Https:ServerCertificate";
+    internal const string HttpsServerCertificateSelectionModeKey = "ApplicationSettings:Https:ServerCertificate:SelectionMode";
+    internal const string HttpsServerCertificateThumbprintKey = "ApplicationSettings:Https:ServerCertificate:Thumbprint";
+    internal const string HttpsServerCertificatePathKey = "ApplicationSettings:Https:ServerCertificate:Path";
+    internal const string HttpsServerCertificateKeyPathKey = "ApplicationSettings:Https:ServerCertificate:KeyPath";
+    internal const string HttpsServerCertificateStoreNameKey = "ApplicationSettings:Https:ServerCertificate:StoreName";
+    internal const string HttpsServerCertificateStoreLocationKey = "ApplicationSettings:Https:ServerCertificate:StoreLocation";
+    internal const string HttpsServerCertificateValidationModeKey = "ApplicationSettings:Https:ServerCertificate:ValidationMode";
     internal const string DefaultAppSettingsFileName = "appsettings.json";
     internal const string AppSettingsFileTemplate = "appsettings.{0}.json";
     internal const string DefaultInstanceId = "1";

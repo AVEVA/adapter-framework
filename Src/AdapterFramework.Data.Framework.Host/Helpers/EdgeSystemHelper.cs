@@ -106,13 +106,6 @@ public static class EdgeSystemHelper
         return httpsPort;
     }
 
-    internal static ServerCertificateSettings GetServerCertificateSettings(IConfiguration configuration)
-    {
-        var httpsSettings = configuration.GetSection(ConfigurationConstants.ApplicationHttpsSettingsKey).Get<HttpsSettings>();
-
-        return httpsSettings?.ServerCertificate;
-    }
-
     internal static int GetMaxActiveAwaitableScopes(IConfiguration configuration)
     {
         var maxActiveScopes = configuration.GetValue(ConfigurationConstants.MaxActiveAwaitableScopesKey, OmfAwaitableCoordinator.DefaultMaxActiveScopes);
