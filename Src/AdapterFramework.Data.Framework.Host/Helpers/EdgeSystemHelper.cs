@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -15,6 +15,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using AdapterFramework.Data.Framework.Abstractions.Constants;
@@ -37,17 +39,78 @@ public static class EdgeSystemHelper
             Environment.Exit(0);
         }
     }
-
-    internal static int GetPortNumber(IConfiguration configuration)
+    
+    internal static IPAddress GetBindAddress(IConfiguration configuration)
     {
-        var portNumber = configuration.GetValue<int>(ConfigurationConstants.ApplicationPortKey);
+        var bindAddress = configuration.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey);
 
-        if (portNumber < ConfigurationConstants.MinPortNumber || portNumber > ConfigurationConstants.MaxPortNumber)
+        if (string.IsNullOrWhiteSpace(bindAddress))
         {
-            throw new ArgumentException($"Invalid port number '{portNumber}' specified in appSettings file. Port must be in the range of [{ConfigurationConstants.MinPortNumber},{ConfigurationConstants.MaxPortNumber}].");
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} is not configured.");
         }
 
-        return portNumber;
+        bindAddress = bindAddress.Trim();
+
+        if (!IPAddress.TryParse(bindAddress, out IPAddress? ip))
+        {
+            IPAddress[] resolvedAddresses = null;
+            try
+            {
+                resolvedAddresses = Dns.GetHostAddresses(bindAddress, AddressFamily.InterNetwork);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' is not a valid IP address and could not be resolved as a hostname.", ex);
+            }
+
+            if (resolvedAddresses == null || resolvedAddresses.Length == 0)
+            {
+                throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to no IPv4 addresses.");
+            }
+
+            if (resolvedAddresses.Length > 1)
+            {
+                throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to multiple IPv4 addresses ({string.Join(", ", resolvedAddresses.Select(a => a.ToString()))}). Specify a single IP address.");
+            }
+
+            return resolvedAddresses[0];
+        }
+
+        if (ip.AddressFamily != AddressFamily.InterNetwork)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' must be an IPv4 address.");
+        }
+
+        return ip;
+    }
+
+    internal static int GetHttpsPort(IConfiguration configuration)
+    {
+        var httpsSettings = configuration.GetSection(ConfigurationConstants.ApplicationHttpsSettingsKey).Get<HttpsSettings>();
+        if (httpsSettings == null)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationHttpsSettingsKey} is not configured.");
+        }
+
+        if (httpsSettings.Port == 0)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationPortKey} is not configured.");
+        }
+
+        var httpsPort = httpsSettings.Port;
+        if (httpsPort < ConfigurationConstants.MinPortNumber || httpsPort > ConfigurationConstants.MaxPortNumber)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationPortKey} '{httpsPort}' is invalid. It must be between {ConfigurationConstants.MinPortNumber} and {ConfigurationConstants.MaxPortNumber}.");
+        }
+
+        return httpsPort;
+    }
+
+    internal static ServerCertificateSettings GetServerCertificateSettings(IConfiguration configuration)
+    {
+        var httpsSettings = configuration.GetSection(ConfigurationConstants.ApplicationHttpsSettingsKey).Get<HttpsSettings>();
+
+        return httpsSettings?.ServerCertificate;
     }
 
     internal static int GetMaxActiveAwaitableScopes(IConfiguration configuration)

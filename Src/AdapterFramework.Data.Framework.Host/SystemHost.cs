@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -15,10 +15,14 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Net;
+using System.Net.Security;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -45,6 +49,8 @@ public static class SystemHost
     private const long MaxRequestBodySizeBytes = 64_000_000;
     private static IConfiguration _configuration;
     private static string _loggingDirectoryPath;
+    private static LogManager _logManager;
+    private static ILogger _systemLogger;
     private static ILogger _aspNetLogger;
 
     public static bool EnforceBetaTimeout { get; private set; }
@@ -86,10 +92,12 @@ public static class SystemHost
 
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
+        _logManager = new LogManager(configurationProvider);
+        _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
 
-        var hostBuilder = CreateHostBuilder(args);
         try
         {
+            var hostBuilder = CreateHostBuilder(args);
             switch (Environment.OSVersion.Platform)
             {
                 case PlatformID.Win32NT:
@@ -112,6 +120,12 @@ public static class SystemHost
         }
         catch (Exception ex)
         {
+            if (ex is HostInitializationException)
+            {   
+                _systemLogger?.LogCritical(ex.InnerException, ex.Message);
+                Environment.Exit(1);
+            }
+
             if (ex.InnerException is AddressInUseException)
             {
                 // We don't want to restart in this case, so the exception is only logged.
@@ -126,9 +140,26 @@ public static class SystemHost
 
     private static IHostBuilder CreateHostBuilder(string[] args)
     {
-        Port = EdgeSystemHelper.GetPortNumber(_configuration);
-        MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
-        BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, Port);
+        IPAddress bindAddress = null;
+        HostNameSet hostNames = null;
+        try
+        {
+            bindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
+            Port = EdgeSystemHelper.GetHttpsPort(_configuration);
+            MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
+
+            hostNames = HostNameResolver.Resolve();
+            if (hostNames.FQDN is null)
+            {
+                _systemLogger.LogWarning("Could not resolve the FQDN for {ShortName}. Using the short name for the base address and certificate name checks.", hostNames.ShortName);
+            }
+
+            BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, hostNames.FQDN ?? hostNames.ShortName, Port);
+        }
+        catch (Exception e)
+        {            
+            throw new HostInitializationException("Critical error occurred while initializing the host.", e);
+        }
 
         return Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
             .ConfigureServices((_, services) =>
@@ -139,17 +170,12 @@ public static class SystemHost
                 services.Configure<HostOptions>(option =>
                 {
                     option.ShutdownTimeout = TimeSpan.FromMinutes(5);
-                });
+                });                
             })
             .ConfigureWebHostDefaults(webBuilder =>
             {
-                webBuilder.UseStartup<Startup>();
+                webBuilder.UseStartup(context => new Startup(context.Configuration, _logManager));
                 webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
-                webBuilder.UseUrls(string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, EdgeSystemHelper.GetPortNumber(_configuration)));
-                webBuilder.ConfigureKestrel(serverOptions =>
-                {
-                    serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
-                });
                 webBuilder.ConfigureLogging((logging) =>
                 {
                     logging.ClearProviders();
@@ -161,6 +187,36 @@ public static class SystemHost
                     _aspNetLogger = new DataFrameworkLogger(AspNetLogSourceName, loggerConfiguration, _loggingDirectoryPath);
                     logging.AddProvider(new EdpAspNetLoggingProvider(_aspNetLogger));
                 });
+                webBuilder.ConfigureKestrel(serverOptions =>
+                {
+                    serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
+
+                    ServerCertificateSettings serverCertificateSettings = null;
+                    CertificateRotationState certRotationState = null;
+
+                    try
+                    {
+                        serverCertificateSettings = EdgeSystemHelper.GetServerCertificateSettings(_configuration);
+                        certRotationState = CertificateRotationState.Initialize(serverCertificateSettings, hostNames, _systemLogger);
+                    }
+                    catch (Exception e)
+                    {
+                        throw new HostInitializationException("Failed to load the HTTPS server certificate.", e);
+                    }
+
+                    serverOptions.Listen(bindAddress, Port, listenOptions =>
+                    {
+                        listenOptions.UseHttps(new TlsHandshakeCallbackOptions
+                        {
+                            OnConnection = _ => ValueTask.FromResult(new SslServerAuthenticationOptions
+                            {
+                                ServerCertificateContext = certRotationState.GetCurrentContext()
+                            })
+                        });
+
+                        listenOptions.Protocols = HttpProtocols.Http1;
+                    });
+                });                
             });
     }
 

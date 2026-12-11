@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -17,7 +17,9 @@ namespace AdapterFramework.Data.Framework.Host.Configuration;
 internal static class ConfigurationConstants
 {
     internal const string ApplicationDataDirectoryKey = "ApplicationSettings:ApplicationDataDirectory";
-    internal const string ApplicationPortKey = "ApplicationSettings:Port";
+    internal const string ApplicationPortKey = "ApplicationSettings:Https:Port";
+    internal const string ApplicationBindAddressKey = "ApplicationSettings:BindAddress";
+    internal const string ApplicationHttpsSettingsKey = "ApplicationSettings:Https";
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
     internal const string DefaultAppSettingsFileName = "appsettings.json";
@@ -28,7 +30,7 @@ internal static class ConfigurationConstants
     internal const string DeviceNameParameter = "--devicename:";
     internal const string InstanceParameter = "--instance:";
 
-    internal const string BaseUri = "http://127.0.0.1:{0}";
+    internal const string BaseUri = "https://{0}:{1}";
 
     internal const int MinPortNumber = 1024;
     internal const int MaxPortNumber = 49151;
