@@ -17,7 +17,9 @@ namespace AdapterFramework.Data.Framework.Host.Configuration;
 internal static class ConfigurationConstants
 {
     internal const string ApplicationDataDirectoryKey = "ApplicationSettings:ApplicationDataDirectory";
-    internal const string ApplicationPortKey = "ApplicationSettings:Port";
+    internal const string ApplicationPortKey = "ApplicationSettings:Https:Port";
+    internal const string ApplicationBindAddressKey = "ApplicationSettings:BindAddress";
+    internal const string ApplicationHttpsSettingsKey = "ApplicationSettings:Https";
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
     internal const string HttpsConfigurationSection = "ApplicationSettings:Https";
@@ -37,7 +39,7 @@ internal static class ConfigurationConstants
     internal const string DeviceNameParameter = "--devicename:";
     internal const string InstanceParameter = "--instance:";
 
-    internal const string BaseUri = "https://127.0.0.1:{0}";
+    internal const string BaseUri = "https://{0}:{1}";
 
     internal const int MinPortNumber = 1024;
     internal const int MaxPortNumber = 49151;
