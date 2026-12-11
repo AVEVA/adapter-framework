@@ -37,7 +37,7 @@ internal sealed class HttpsServerCertificateValidator
             return new HttpsServerCertificateLoadResult(false, certificate, keyError, []);
         }
 
-        if (configuration.ValidationMode == HttpsServerCertificateValidationMode.Strict)
+        if (configuration.ValidationMode == CertificateValidationMode.Strict)
         {
             if (utcNow < certificate.NotBefore.ToUniversalTime())
             {

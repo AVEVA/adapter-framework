@@ -29,7 +29,7 @@ public class HttpsServerCertificateLoader_Tests
     {
         var configuration = new HttpsServerCertificateConfiguration
         {
-            SelectionMode = (HttpsCertificateSelectionMode)999,
+            SelectionMode = (CertificateSelectionMode)999,
         };
 
         var result = HttpsServerCertificateLoader.TryLoad(configuration, DateTime.UtcNow);
@@ -43,11 +43,11 @@ public class HttpsServerCertificateLoader_Tests
     {
         var configuration = new HttpsServerCertificateConfiguration
         {
-            SelectionMode = HttpsCertificateSelectionMode.Store,
+            SelectionMode = CertificateSelectionMode.Store,
             Thumbprint = Guid.NewGuid().ToString("N"),
             StoreName = nameof(StoreName.My),
             StoreLocation = nameof(StoreLocation.CurrentUser),
-            ValidationMode = HttpsServerCertificateValidationMode.AllowExpiredAndRevoked,
+            ValidationMode = CertificateValidationMode.AllowExpiredAndRevoked,
         };
 
         var result = HttpsServerCertificateLoader.TryLoad(configuration, DateTime.UtcNow);
@@ -62,9 +62,9 @@ public class HttpsServerCertificateLoader_Tests
         using var fixture = new TestCertificateFixture();
         var configuration = new HttpsServerCertificateConfiguration
         {
-            SelectionMode = HttpsCertificateSelectionMode.Path,
+            SelectionMode = CertificateSelectionMode.Path,
             Path = fixture.PemPath,
-            ValidationMode = HttpsServerCertificateValidationMode.AllowExpiredAndRevoked,
+            ValidationMode = CertificateValidationMode.AllowExpiredAndRevoked,
         };
 
         var result = HttpsServerCertificateLoader.TryLoad(configuration, DateTime.UtcNow);
@@ -79,10 +79,10 @@ public class HttpsServerCertificateLoader_Tests
         using var fixture = new TestCertificateFixture();
         var configuration = new HttpsServerCertificateConfiguration
         {
-            SelectionMode = HttpsCertificateSelectionMode.Path,
+            SelectionMode = CertificateSelectionMode.Path,
             Path = fixture.PemPath,
             KeyPath = fixture.KeyPath,
-            ValidationMode = HttpsServerCertificateValidationMode.AllowExpiredAndRevoked,
+            ValidationMode = CertificateValidationMode.AllowExpiredAndRevoked,
         };
 
         var result = HttpsServerCertificateLoader.TryLoad(configuration, DateTime.UtcNow);

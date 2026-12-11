@@ -16,7 +16,6 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Net;
-using System.Net.Security;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
@@ -197,27 +196,11 @@ public static class SystemHost
                 {
                     serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
 
-                    ServerCertificateSettings serverCertificateSettings = null;
-                    CertificateRotationState certRotationState = null;
-
-                    try
-                    {
-                        serverCertificateSettings = EdgeSystemHelper.GetServerCertificateSettings(_configuration);
-                        certRotationState = CertificateRotationState.Initialize(serverCertificateSettings, hostNames, _systemLogger);
-                    }
-                    catch (Exception e)
-                    {
-                        throw new HostInitializationException("Failed to load the HTTPS server certificate.", e);
-                    }
-
                     serverOptions.Listen(bindAddress, Port, listenOptions =>
                     {
-                        listenOptions.UseHttps(new TlsHandshakeCallbackOptions
+                        listenOptions.UseHttps(new HttpsConnectionAdapterOptions
                         {
-                            OnConnection = _ => ValueTask.FromResult(new SslServerAuthenticationOptions
-                            {
-                                ServerCertificateContext = certRotationState.GetCurrentContext()
-                            })
+                            ServerCertificateSelector = static (_, _) => GetServerCertificate(),
                         });
 
                         listenOptions.Protocols = HttpProtocols.Http1;

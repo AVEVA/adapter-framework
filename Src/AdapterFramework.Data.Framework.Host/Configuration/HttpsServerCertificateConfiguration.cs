@@ -16,7 +16,7 @@ namespace AdapterFramework.Data.Framework.Host.Configuration;
 
 internal class HttpsServerCertificateConfiguration
 {
-    public HttpsCertificateSelectionMode SelectionMode { get; set; } = HttpsCertificateSelectionMode.Store;
+    public CertificateSelectionMode SelectionMode { get; set; } = CertificateSelectionMode.Store;
 
     public string Thumbprint { get; set; }
 
@@ -28,5 +28,5 @@ internal class HttpsServerCertificateConfiguration
 
     public string StoreLocation { get; set; } = nameof(System.Security.Cryptography.X509Certificates.StoreLocation.LocalMachine);
 
-    public HttpsServerCertificateValidationMode ValidationMode { get; set; } = HttpsServerCertificateValidationMode.AllowExpiredAndRevoked;
+    public CertificateValidationMode ValidationMode { get; set; } = CertificateValidationMode.AllowExpiredAndRevoked;
 }

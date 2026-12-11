@@ -40,10 +40,10 @@ internal sealed class HttpsServerCertificateLoader
         {
             switch (configuration.SelectionMode)
             {
-                case HttpsCertificateSelectionMode.Store:
+                case CertificateSelectionMode.Store:
                     certificate = LoadByThumbprint(configuration);
                     break;
-                case HttpsCertificateSelectionMode.Path:
+                case CertificateSelectionMode.Path:
                     certificate = LoadByFile(configuration);
                     break;
                 default:
