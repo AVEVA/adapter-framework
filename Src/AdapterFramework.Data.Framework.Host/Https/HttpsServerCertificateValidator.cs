@@ -25,7 +25,7 @@ internal sealed class HttpsServerCertificateValidator
 {
     private static readonly byte[] SigningProbe = [1, 2, 3, 4, 5, 6, 7, 8];
 
-    public static HttpsServerCertificateLoadResult Validate(HttpsServerCertificateConfiguration configuration, X509Certificate2 certificate, DateTime utcNow)
+    public static HttpsServerCertificateLoadResult Validate(ServerCertificateSettings configuration, X509Certificate2 certificate, DateTime utcNow)
     {
         if (certificate is null)
         {

@@ -16,5 +16,5 @@ namespace AdapterFramework.Data.Framework.Host.Configuration;
 
 internal class HttpsConfiguration
 {
-    public HttpsServerCertificateConfiguration ServerCertificate { get; set; } = new();
+    public ServerCertificateSettings ServerCertificate { get; set; } = new();
 }

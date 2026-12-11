@@ -122,7 +122,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
     {
         lock (_sync)
         {
-            HttpsServerCertificateConfiguration certificateConfiguration;
+            ServerCertificateSettings certificateConfiguration;
             try
             {
                 certificateConfiguration = GetCertificateConfiguration();
@@ -218,7 +218,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         }
     }
 
-    private bool IsLastKnownGoodUsable(HttpsServerCertificateConfiguration configuration)
+    private bool IsLastKnownGoodUsable(ServerCertificateSettings configuration)
     {
         if (_lastKnownGoodCertificate is null)
         {
@@ -310,9 +310,9 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
                || reason.StartsWith("HttpsServerCertificate", StringComparison.InvariantCulture);
     }
 
-    private HttpsServerCertificateConfiguration GetCertificateConfiguration()
+    private ServerCertificateSettings GetCertificateConfiguration()
     {
-        var defaultConfiguration = new HttpsServerCertificateConfiguration();
+        var defaultConfiguration = new ServerCertificateSettings();
 
         var selectionMode = defaultConfiguration.SelectionMode;
         var selectionModeValue = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateSelectionModeKey);
@@ -336,14 +336,36 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
                 defaultConfiguration.ValidationMode);
         }
 
-        return new HttpsServerCertificateConfiguration
+        var storeName = defaultConfiguration.StoreName;
+        var storeNameValue = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateStoreNameKey);
+        if (!TryParseDefinedEnum(storeNameValue, defaultConfiguration.StoreName, out storeName))
+        {
+            _logger.LogWarning(
+                "Invalid HTTPS certificate store name value '{StoreNameValue}' configured at {StoreNameKey}. Falling back to default store name {DefaultStoreName}.",
+                storeNameValue,
+                ConfigurationConstants.HttpsServerCertificateStoreNameKey,
+                defaultConfiguration.StoreName);
+        }
+
+        var storeLocation = defaultConfiguration.StoreLocation;
+        var storeLocationValue = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateStoreLocationKey);
+        if (!TryParseDefinedEnum(storeLocationValue, defaultConfiguration.StoreLocation, out storeLocation))
+        {
+            _logger.LogWarning(
+                "Invalid HTTPS certificate store location value '{StoreLocationValue}' configured at {StoreLocationKey}. Falling back to default store location {DefaultStoreLocation}.",
+                storeLocationValue,
+                ConfigurationConstants.HttpsServerCertificateStoreLocationKey,
+                defaultConfiguration.StoreLocation);
+        }
+
+        return new ServerCertificateSettings
         {
             SelectionMode = selectionMode,
             Thumbprint = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateThumbprintKey),
             Path = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificatePathKey),
             KeyPath = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateKeyPathKey),
-            StoreName = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateStoreNameKey) ?? defaultConfiguration.StoreName,
-            StoreLocation = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateStoreLocationKey) ?? defaultConfiguration.StoreLocation,
+            StoreName = storeName,
+            StoreLocation = storeLocation,
             ValidationMode = validationMode,
         };
     }
@@ -368,7 +390,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         return false;
     }
 
-    private void ConfigureCertificateFileWatcher(HttpsServerCertificateConfiguration configuration)
+    private void ConfigureCertificateFileWatcher(ServerCertificateSettings configuration)
     {
         if (configuration.SelectionMode != CertificateSelectionMode.Path
             || string.IsNullOrWhiteSpace(configuration.Path))

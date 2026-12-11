@@ -34,7 +34,7 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var certificate = CreateSelfSignedCertificate(DateTimeOffset.UtcNow.AddDays(-4), DateTimeOffset.UtcNow.AddDays(-1));
 
         var result = HttpsServerCertificateValidator.Validate(
-            new HttpsServerCertificateConfiguration { ValidationMode = CertificateValidationMode.Strict },
+            new ServerCertificateSettings { ValidationMode = CertificateValidationMode.Strict },
             certificate,
             DateTime.UtcNow);
 
@@ -48,7 +48,7 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var certificate = CreateSelfSignedCertificate(DateTimeOffset.UtcNow.AddDays(-4), DateTimeOffset.UtcNow.AddDays(-1));
 
         var result = HttpsServerCertificateValidator.Validate(
-            new HttpsServerCertificateConfiguration { ValidationMode = CertificateValidationMode.AllowExpiredAndRevoked },
+            new ServerCertificateSettings { ValidationMode = CertificateValidationMode.AllowExpiredAndRevoked },
             certificate,
             DateTime.UtcNow);
 

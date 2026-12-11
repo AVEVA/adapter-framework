@@ -27,7 +27,7 @@ public class HttpsServerCertificateLoader_Tests
     [Fact]
     public void TryLoad_UnsupportedSelectionMode_ReturnsUnsupportedSelector()
     {
-        var configuration = new HttpsServerCertificateConfiguration
+        var configuration = new ServerCertificateSettings
         {
             SelectionMode = (CertificateSelectionMode)999,
         };
@@ -41,12 +41,12 @@ public class HttpsServerCertificateLoader_Tests
     [Fact]
     public void TryLoad_StoreThumbprint_WhenNotFound_ReturnsCertificateNotFound()
     {
-        var configuration = new HttpsServerCertificateConfiguration
+        var configuration = new ServerCertificateSettings
         {
             SelectionMode = CertificateSelectionMode.Store,
             Thumbprint = Guid.NewGuid().ToString("N"),
-            StoreName = nameof(StoreName.My),
-            StoreLocation = nameof(StoreLocation.CurrentUser),
+            StoreName = StoreName.My,
+            StoreLocation = StoreLocation.CurrentUser,
             ValidationMode = CertificateValidationMode.AllowExpiredAndRevoked,
         };
 
@@ -60,7 +60,7 @@ public class HttpsServerCertificateLoader_Tests
     public void TryLoad_FilePathWithoutKeyPath_ReturnsCertificateNotFound()
     {
         using var fixture = new TestCertificateFixture();
-        var configuration = new HttpsServerCertificateConfiguration
+        var configuration = new ServerCertificateSettings
         {
             SelectionMode = CertificateSelectionMode.Path,
             Path = fixture.PemPath,
@@ -77,7 +77,7 @@ public class HttpsServerCertificateLoader_Tests
     public void TryLoad_FilePathPemAndKey_ReturnsSuccess()
     {
         using var fixture = new TestCertificateFixture();
-        var configuration = new HttpsServerCertificateConfiguration
+        var configuration = new ServerCertificateSettings
         {
             SelectionMode = CertificateSelectionMode.Path,
             Path = fixture.PemPath,

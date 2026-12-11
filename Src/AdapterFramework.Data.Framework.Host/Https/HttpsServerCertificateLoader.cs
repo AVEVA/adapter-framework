@@ -28,7 +28,7 @@ internal sealed class HttpsServerCertificateLoader
         "Reliability",
         "CA2000:Dispose objects before losing scope",
         Justification = "Certificate ownership is transferred via HttpsServerCertificateLoadResult when validation succeeds.")]
-    public static HttpsServerCertificateLoadResult TryLoad(HttpsServerCertificateConfiguration configuration, DateTime utcNow)
+    public static HttpsServerCertificateLoadResult TryLoad(ServerCertificateSettings configuration, DateTime utcNow)
     {
         if (configuration is null)
         {
@@ -68,24 +68,14 @@ internal sealed class HttpsServerCertificateLoader
         }
     }
 
-    private static X509Certificate2 LoadByThumbprint(HttpsServerCertificateConfiguration configuration)
+    private static X509Certificate2 LoadByThumbprint(ServerCertificateSettings configuration)
     {
         if (string.IsNullOrWhiteSpace(configuration.Thumbprint))
         {
             return null;
         }
 
-        if (!Enum.TryParse(configuration.StoreName, ignoreCase: true, out StoreName storeName))
-        {
-            storeName = StoreName.My;
-        }
-
-        if (!Enum.TryParse(configuration.StoreLocation, ignoreCase: true, out StoreLocation storeLocation))
-        {
-            storeLocation = StoreLocation.LocalMachine;
-        }
-
-        using var store = new X509Store(storeName, storeLocation);
+        using var store = new X509Store(configuration.StoreName, configuration.StoreLocation);
         store.Open(OpenFlags.ReadOnly);
 
         var sanitizedThumbprint = configuration.Thumbprint.Replace(" ", string.Empty, StringComparison.InvariantCulture);
@@ -110,7 +100,7 @@ internal sealed class HttpsServerCertificateLoader
         }
     }
 
-    private static X509Certificate2 LoadByFile(HttpsServerCertificateConfiguration configuration)
+    private static X509Certificate2 LoadByFile(ServerCertificateSettings configuration)
     {
         if (string.IsNullOrWhiteSpace(configuration.Path) || !File.Exists(configuration.Path))
         {
