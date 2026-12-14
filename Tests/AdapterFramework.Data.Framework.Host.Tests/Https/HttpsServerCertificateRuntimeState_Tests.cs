@@ -378,7 +378,7 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = "FilePath",
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = "Path",
             [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
             [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
             [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
