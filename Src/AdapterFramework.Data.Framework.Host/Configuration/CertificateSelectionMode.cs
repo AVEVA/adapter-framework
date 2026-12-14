@@ -18,5 +18,4 @@ public enum CertificateSelectionMode
 {
     Store,
     Path,
-    FilePath = Path,
 }
