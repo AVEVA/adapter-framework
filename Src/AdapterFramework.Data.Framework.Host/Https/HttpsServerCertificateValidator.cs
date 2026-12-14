@@ -12,137 +12,34 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
-using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using AdapterFramework.Data.Framework.Host.Configuration;
+using AdapterFramework.Data.Framework.Host.Helpers;
 
 namespace AdapterFramework.Data.Framework.Host.Https;
 
 internal sealed class HttpsServerCertificateValidator
 {
-    private static readonly byte[] SigningProbe = [1, 2, 3, 4, 5, 6, 7, 8];
-
-    public static HttpsServerCertificateLoadResult Validate(ServerCertificateSettings configuration, X509Certificate2 certificate, DateTime utcNow)
+    public static HttpsServerCertificateLoadResult Validate(
+        ServerCertificateSettings configuration,
+        ResolvedServerCertificate resolvedCertificate,
+        HostNameSet hostNames)
     {
-        if (certificate is null)
+        if (resolvedCertificate?.Leaf is null)
         {
             return new HttpsServerCertificateLoadResult(false, null, "CertificateNotFound", []);
         }
 
-        if (!CanSignAndVerify(certificate, out var keyError))
-        {
-            return new HttpsServerCertificateLoadResult(false, certificate, keyError, []);
-        }
+        var isValid = ServerCertificatePolicyValidator.ValidateRuntime(
+            resolvedCertificate.Leaf,
+            hostNames,
+            configuration.ValidationMode,
+            out List<string> errors,
+            out List<string> warnings,
+            allowUntrustedRoot: true,
+            resolvedCertificate.Intermediates);
 
-        if (configuration.ValidationMode == CertificateValidationMode.Strict)
-        {
-            if (utcNow < certificate.NotBefore.ToUniversalTime())
-            {
-                return new HttpsServerCertificateLoadResult(false, certificate, "NotYetValid", []);
-            }
-
-            if (utcNow > certificate.NotAfter.ToUniversalTime())
-            {
-                return new HttpsServerCertificateLoadResult(false, certificate, "Expired", []);
-            }
-
-            if (!HasStrictRevocationStatus(certificate, out var revocationError))
-            {
-                return new HttpsServerCertificateLoadResult(false, certificate, revocationError, []);
-            }
-
-            return new HttpsServerCertificateLoadResult(true, certificate, null, []);
-        }
-
-        var warnings = new List<string>();
-        if (utcNow > certificate.NotAfter.ToUniversalTime())
-        {
-            warnings.Add("Expired");
-        }
-
-        if (utcNow < certificate.NotBefore.ToUniversalTime())
-        {
-            warnings.Add("NotYetValid");
-        }
-
-        return new HttpsServerCertificateLoadResult(true, certificate, null, warnings);
-    }
-
-    private static bool HasStrictRevocationStatus(X509Certificate2 certificate, out string error)
-    {
-        using var chain = new X509Chain();
-        chain.ChainPolicy.RevocationMode = X509RevocationMode.Online;
-        chain.ChainPolicy.RevocationFlag = X509RevocationFlag.EndCertificateOnly;
-        chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
-
-        chain.Build(certificate);
-
-        if (chain.ChainStatus.Any(status => status.Status == X509ChainStatusFlags.Revoked))
-        {
-            error = "Revoked";
-            return false;
-        }
-
-        if (chain.ChainStatus.Any(status => status.Status == X509ChainStatusFlags.RevocationStatusUnknown || status.Status == X509ChainStatusFlags.OfflineRevocation))
-        {
-            error = "RevocationStatusUnknown";
-            return false;
-        }
-
-        if (chain.ChainStatus.Any(status => status.Status == X509ChainStatusFlags.NotTimeValid))
-        {
-            error = "Expired";
-            return false;
-        }
-
-        error = null;
-        return true;
-    }
-
-    private static bool CanSignAndVerify(X509Certificate2 certificate, out string error)
-    {
-        try
-        {
-            using var rsaPrivate = certificate.GetRSAPrivateKey();
-            using var rsaPublic = certificate.GetRSAPublicKey();
-            if (rsaPrivate != null && rsaPublic != null)
-            {
-                var signature = rsaPrivate.SignData(SigningProbe, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-                if (!rsaPublic.VerifyData(SigningProbe, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
-                {
-                    error = "PrivateKeySignCheckFailed";
-                    return false;
-                }
-
-                error = null;
-                return true;
-            }
-
-            using var ecdsaPrivate = certificate.GetECDsaPrivateKey();
-            using var ecdsaPublic = certificate.GetECDsaPublicKey();
-            if (ecdsaPrivate != null && ecdsaPublic != null)
-            {
-                var signature = ecdsaPrivate.SignData(SigningProbe, HashAlgorithmName.SHA256);
-                if (!ecdsaPublic.VerifyData(SigningProbe, signature, HashAlgorithmName.SHA256))
-                {
-                    error = "PrivateKeySignCheckFailed";
-                    return false;
-                }
-
-                error = null;
-                return true;
-            }
-
-            error = "NoSupportedPrivateKeyAlgorithm";
-            return false;
-        }
-        catch (Exception ex)
-        {
-            error = $"PrivateKeySignCheckFailed:{ex.GetType().Name}";
-            return false;
-        }
+        var failureCheck = isValid ? null : string.Join("; ", errors);
+        return new HttpsServerCertificateLoadResult(isValid, isValid ? resolvedCertificate : null, failureCheck, warnings);
     }
 }

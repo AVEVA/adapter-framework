@@ -14,22 +14,25 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Generic;
 using System.Security.Cryptography.X509Certificates;
+using AdapterFramework.Data.Framework.Host.Helpers;
 
 namespace AdapterFramework.Data.Framework.Host.Https;
 
 internal sealed class HttpsServerCertificateLoadResult
 {
-    public HttpsServerCertificateLoadResult(bool isSuccess, X509Certificate2 certificate, string failureCheck, IReadOnlyList<string> warnings)
+    public HttpsServerCertificateLoadResult(bool isSuccess, ResolvedServerCertificate resolvedCertificate, string failureCheck, IReadOnlyList<string> warnings)
     {
         IsSuccess = isSuccess;
-        Certificate = certificate;
+        ResolvedCertificate = resolvedCertificate;
         FailureCheck = failureCheck;
         Warnings = warnings ?? [];
     }
 
     public bool IsSuccess { get; }
 
-    public X509Certificate2 Certificate { get; }
+    public ResolvedServerCertificate ResolvedCertificate { get; }
+
+    public X509Certificate2 Certificate => ResolvedCertificate?.Leaf;
 
     public string FailureCheck { get; }
 

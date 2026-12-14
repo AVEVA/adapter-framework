@@ -16,8 +16,8 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Net.Security;
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
@@ -97,8 +97,6 @@ public static class SystemHost
         _logManager = new LogManager(configurationProvider);
         _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
         _aspNetLogger ??= new DataFrameworkLogger(AspNetLogSourceName, new LoggerConfiguration() { LogLevel = LogLevel.Warning }, _loggingDirectoryPath);
-        _httpsServerCertificateRuntimeState = new HttpsServerCertificateRuntimeState(_configuration, _aspNetLogger);
-        _httpsServerCertificateRuntimeState.Start();
 
         try
         {
@@ -141,6 +139,11 @@ public static class SystemHost
             _aspNetLogger?.LogCritical(ex, "Unexpected exception occurred.");
             throw;
         }
+        finally
+        {
+            _httpsServerCertificateRuntimeState?.Dispose();
+            _httpsServerCertificateRuntimeState = null;
+        }
     }
 
     private static IHostBuilder CreateHostBuilder(string[] args)
@@ -160,6 +163,8 @@ public static class SystemHost
             }
 
             BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, hostNames.FQDN ?? hostNames.ShortName, Port);
+            _httpsServerCertificateRuntimeState = new HttpsServerCertificateRuntimeState(_configuration, hostNames, _systemLogger);
+            _httpsServerCertificateRuntimeState.Start();
         }
         catch (Exception e)
         {            
@@ -198,20 +203,19 @@ public static class SystemHost
 
                     serverOptions.Listen(bindAddress, Port, listenOptions =>
                     {
-                        listenOptions.UseHttps(new HttpsConnectionAdapterOptions
+                        listenOptions.UseHttps(new TlsHandshakeCallbackOptions
                         {
-                            ServerCertificateSelector = static (_, _) => GetServerCertificate(),
+                            OnConnection = static _ => new ValueTask<SslServerAuthenticationOptions>(
+                                new SslServerAuthenticationOptions
+                                {
+                                    ServerCertificateContext = _httpsServerCertificateRuntimeState?.GetActiveContext(),
+                                }),
                         });
 
                         listenOptions.Protocols = HttpProtocols.Http1;
                     });
                 });                
             });
-    }
-
-    private static X509Certificate2 GetServerCertificate()
-    {
-        return _httpsServerCertificateRuntimeState?.GetActiveCertificate();
     }
 
     private static string GetLoggingDirectoryPath(IConfigurationProvider configurationProvider)

@@ -16,10 +16,16 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading.Tasks;
 using AdapterFramework.Data.Framework.Host.Configuration;
+using AdapterFramework.Data.Framework.Host.Helpers;
 using AdapterFramework.Data.Framework.Host.Https;
+using AdapterFramework.Data.Framework.Host.Tests.Helpers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -28,32 +34,36 @@ namespace AdapterFramework.Data.Framework.Host.Tests.Https;
 
 public class HttpsServerCertificateRuntimeState_Tests
 {
+    private static readonly HostNameSet HostNames = CertificateFactory.HostNames("AdapterFrameworkHostTest", "AdapterFrameworkHostTest.example.com");
+
     [Fact]
     public void Validate_WhenStrictAndExpired_ReturnsFailure()
     {
         using var certificate = CreateSelfSignedCertificate(DateTimeOffset.UtcNow.AddDays(-4), DateTimeOffset.UtcNow.AddDays(-1));
+        using var resolvedCertificate = new ResolvedServerCertificate(certificate, new X509Certificate2Collection());
 
         var result = HttpsServerCertificateValidator.Validate(
             new ServerCertificateSettings { ValidationMode = CertificateValidationMode.Strict },
-            certificate,
-            DateTime.UtcNow);
+            resolvedCertificate,
+            HostNames);
 
         Assert.False(result.IsSuccess);
-        Assert.Equal("Expired", result.FailureCheck);
+        Assert.Contains("NotTimeValid", result.FailureCheck, StringComparison.Ordinal);
     }
 
     [Fact]
     public void Validate_WhenAllowExpiredAndRevokedAndExpired_ReturnsSuccessWithWarning()
     {
         using var certificate = CreateSelfSignedCertificate(DateTimeOffset.UtcNow.AddDays(-4), DateTimeOffset.UtcNow.AddDays(-1));
+        using var resolvedCertificate = new ResolvedServerCertificate(certificate, new X509Certificate2Collection());
 
         var result = HttpsServerCertificateValidator.Validate(
             new ServerCertificateSettings { ValidationMode = CertificateValidationMode.AllowExpiredAndRevoked },
-            certificate,
-            DateTime.UtcNow);
+            resolvedCertificate,
+            HostNames);
 
         Assert.True(result.IsSuccess);
-        Assert.Contains("Expired", result.Warnings);
+        Assert.Contains(result.Warnings, warning => warning.Contains("not within its validity period", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -73,7 +83,7 @@ public class HttpsServerCertificateRuntimeState_Tests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
 
-        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, logger, utcNowProvider: () => now);
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => now);
         runtimeState.RefreshNow("Startup");
         var firstCertificate = runtimeState.GetActiveCertificate();
 
@@ -89,10 +99,58 @@ public class HttpsServerCertificateRuntimeState_Tests
     }
 
     [Fact]
+    public void RefreshNow_WhenStoreCertificateIsDeleted_KeepsLastKnownGood()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var certificate = CreateSelfSignedCertificate(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(10));
+        using var storedCertificate = X509CertificateLoader.LoadPkcs12(
+            certificate.Export(X509ContentType.Pfx),
+            password: null,
+            X509KeyStorageFlags.Exportable | X509KeyStorageFlags.PersistKeySet);
+        using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadWrite);
+        store.Add(storedCertificate);
+
+        try
+        {
+            var settings = new Dictionary<string, string>
+            {
+                [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Store),
+                [ConfigurationConstants.HttpsServerCertificateThumbprintKey] = storedCertificate.Thumbprint,
+                [ConfigurationConstants.HttpsServerCertificateStoreNameKey] = nameof(StoreName.My),
+                [ConfigurationConstants.HttpsServerCertificateStoreLocationKey] = nameof(StoreLocation.CurrentUser),
+                [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            };
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+            var logger = new TestLogger();
+            using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger);
+
+            runtimeState.RefreshNow("Startup");
+            Assert.True(
+                string.Equals(storedCertificate.Thumbprint, runtimeState.GetActiveCertificate()?.Thumbprint, StringComparison.OrdinalIgnoreCase),
+                string.Join(Environment.NewLine, logger.Entries.Select(entry => entry.Message)));
+
+            store.Remove(storedCertificate);
+            runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
+
+            Assert.Equal(storedCertificate.Thumbprint, runtimeState.GetActiveCertificate()?.Thumbprint);
+            Assert.Contains(logger.Entries, entry => entry.Message.Contains("Serving last-known-good", StringComparison.Ordinal));
+        }
+        finally
+        {
+            store.Remove(storedCertificate);
+        }
+    }
+
+    [Fact]
     public void RefreshNow_WhenLastKnownGoodExpiresInStrictMode_FailsClosed()
     {
         var now = DateTime.UtcNow;
-        using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(1));
+        using var fixture = new TestCertificateFixture(now.AddDays(-4), now.AddDays(-1));
 
         var settings = new Dictionary<string, string>
         {
@@ -106,7 +164,7 @@ public class HttpsServerCertificateRuntimeState_Tests
         var logger = new TestLogger();
         var currentUtcNow = now;
 
-        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, logger, utcNowProvider: () => currentUtcNow);
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => currentUtcNow);
         runtimeState.RefreshNow("Startup");
 
         Assert.NotNull(runtimeState.GetActiveCertificate());
@@ -118,6 +176,8 @@ public class HttpsServerCertificateRuntimeState_Tests
         runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
 
         Assert.Null(runtimeState.GetActiveCertificate());
+        var criticalEvent = Assert.Single(logger.Entries.Where(entry => entry.EventId.Name == "HttpsCertificateUnavailable"));
+        Assert.True(criticalEvent.Message.Contains("NotTimeValid", StringComparison.Ordinal), criticalEvent.Message);
     }
 
     [Fact]
@@ -137,7 +197,7 @@ public class HttpsServerCertificateRuntimeState_Tests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
 
-        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, logger, utcNowProvider: () => now);
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => now);
         runtimeState.RefreshNow("Startup");
 
         configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath;
@@ -167,7 +227,7 @@ public class HttpsServerCertificateRuntimeState_Tests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
 
-        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, logger, utcNowProvider: () => now);
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => now);
         runtimeState.RefreshNow("Startup");
 
         configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = Path.Combine(fixture.WorkingDirectory, "missing.pem");
@@ -200,7 +260,7 @@ public class HttpsServerCertificateRuntimeState_Tests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
 
-        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, logger, utcNowProvider: () => now);
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => now);
         runtimeState.RefreshNow("Startup");
 
         configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.SecondCertificatePath;
@@ -230,11 +290,11 @@ public class HttpsServerCertificateRuntimeState_Tests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
 
-        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, logger, utcNowProvider: () => now);
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => now);
         runtimeState.RefreshNow("Startup");
         runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
 
-        var expirationWarnings = logger.Entries.Where(entry => entry.Message.Contains("Certificate role AdapterEndpointCertificate expires", StringComparison.InvariantCulture)).ToList();
+        var expirationWarnings = logger.Entries.Where(entry => entry.Message.Contains("Certificate role AdapterEndpointCertificate (thumbprint", StringComparison.InvariantCulture)).ToList();
         Assert.Single(expirationWarnings);
         Assert.Contains("29 day(s) and 8 hour(s)", expirationWarnings[0].Message, StringComparison.InvariantCulture);
     }
@@ -256,20 +316,182 @@ public class HttpsServerCertificateRuntimeState_Tests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
 
-        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, logger, utcNowProvider: () => now);
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => now);
         runtimeState.RefreshNow("Startup");
         runtimeState.RefreshNow("PeriodicRetry");
 
         var expiredWarnings = logger.Entries.Where(entry => entry.Message.Contains("HTTPS certificate warning for selection mode", StringComparison.InvariantCulture)
-                                                            && entry.Message.Contains("Expired", StringComparison.InvariantCulture)).ToList();
+                                                            && entry.Message.Contains("not within its validity period", StringComparison.InvariantCultureIgnoreCase)).ToList();
 
         Assert.Single(expiredWarnings);
+    }
+
+    [Fact]
+    public void Start_WhenCertificateConfigurationIsMissing_ThrowsAndLogsCriticalEvent()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        var logger = new TestLogger();
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger);
+
+        Assert.Throws<HostInitializationException>(() => runtimeState.Start());
+        Assert.Contains(logger.Entries, entry => entry.EventId.Name == "HttpsCertificateUnavailable" && entry.Level == LogLevel.Critical);
+    }
+
+    [Fact]
+    public void Start_WhenSelectionModeIsInvalid_ThrowsInitializationException()
+    {
+        var settings = new Dictionary<string, string>
+        {
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = "Bogus",
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, new TestLogger());
+
+        Assert.Throws<HostInitializationException>(() => runtimeState.Start());
+    }
+
+    [Fact]
+    public void RefreshNow_WhenCertificateDirectoryIsMissing_FailsClosedWithoutThrowing()
+    {
+        var missingDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "private");
+        var settings = new Dictionary<string, string>
+        {
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = "FilePath",
+            [ConfigurationConstants.HttpsServerCertificatePathKey] = Path.Combine(missingDirectory, "server.pem"),
+            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = Path.Combine(missingDirectory, "server.key"),
+            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var logger = new TestLogger();
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger);
+
+        runtimeState.RefreshNow("Startup");
+
+        Assert.Null(runtimeState.GetActiveCertificate());
+        Assert.Contains(logger.Entries, entry => entry.EventId.Name == "HttpsCertificateUnavailable");
+    }
+
+    [Fact]
+    public async Task Start_ConfigurationReloadOnlyRefreshesWhenCertificateSelectorChanges()
+    {
+        var now = DateTime.UtcNow;
+        using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
+        var settings = new Dictionary<string, string>
+        {
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = "FilePath",
+            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var logger = new TestLogger();
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger);
+
+        runtimeState.Start();
+        Assert.Single(logger.Entries.Where(entry => entry.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)));
+
+        configuration["UnrelatedSetting"] = "changed";
+        configuration.Reload();
+        await Task.Delay(TimeSpan.FromSeconds(6));
+        Assert.Single(logger.Entries.Where(entry => entry.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)));
+
+        configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.SecondCertificatePath;
+        configuration[ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.SecondKeyPath;
+        configuration.Reload();
+
+        Assert.True(await WaitUntilAsync(
+            () => logger.Entries.Count(entry => entry.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)) == 2,
+            TimeSpan.FromSeconds(15)));
+    }
+
+    [Fact]
+    public async Task Start_WatchesKeyFileWhenItIsInAnotherDirectory()
+    {
+        var now = DateTime.UtcNow;
+        using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
+        var settings = new Dictionary<string, string>
+        {
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var logger = new TestLogger();
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger);
+
+        runtimeState.Start();
+        File.WriteAllText(fixture.KeyPath, File.ReadAllText(fixture.KeyPath));
+
+        Assert.True(await WaitUntilAsync(
+            () => logger.Entries.Count(entry => entry.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)) == 2,
+            TimeSpan.FromSeconds(15)));
+    }
+
+    [Fact]
+    public async Task ActiveContext_CompletesTlsHandshake()
+    {
+        var now = DateTime.UtcNow;
+        using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
+        var settings = new Dictionary<string, string>
+        {
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, new TestLogger());
+        runtimeState.RefreshNow("Startup");
+
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        using var client = new TcpClient();
+        var acceptTask = listener.AcceptTcpClientAsync();
+        await client.ConnectAsync(IPAddress.Loopback, endpoint.Port);
+        using var server = await acceptTask;
+        using var serverStream = new SslStream(server.GetStream());
+        using var clientStream = new SslStream(
+            client.GetStream(),
+            leaveInnerStreamOpen: false,
+            (_, remoteCertificate, _, sslPolicyErrors) =>
+                string.Equals(remoteCertificate?.GetCertHashString(), runtimeState.GetActiveCertificate()?.Thumbprint, StringComparison.OrdinalIgnoreCase)
+                && sslPolicyErrors == SslPolicyErrors.RemoteCertificateChainErrors);
+
+        await Task.WhenAll(
+            serverStream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificateContext = runtimeState.GetActiveContext(),
+            }),
+            clientStream.AuthenticateAsClientAsync("AdapterFrameworkHostTest.example.com"));
+
+        Assert.True(clientStream.IsAuthenticated);
+    }
+
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition())
+            {
+                return true;
+            }
+
+            await Task.Delay(100);
+        }
+
+        return condition();
     }
 
     private static X509Certificate2 CreateSelfSignedCertificate(DateTimeOffset notBefore, DateTimeOffset notAfter)
     {
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=AdapterFrameworkHostTest", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddDnsName("AdapterFrameworkHostTest.example.com");
+        request.CertificateExtensions.Add(san.Build());
         return request.CreateSelfSigned(notBefore, notAfter);
     }
 
@@ -281,13 +503,14 @@ public class HttpsServerCertificateRuntimeState_Tests
             Directory.CreateDirectory(WorkingDirectory);
 
             CertificatePath = Path.Combine(WorkingDirectory, "server.pem");
-            KeyPath = Path.Combine(WorkingDirectory, "server.key");
+            KeyPath = Path.Combine(WorkingDirectory, "private", "server.key");
+            Directory.CreateDirectory(Path.GetDirectoryName(KeyPath));
             var certificate = CreatePemCertificate(notBefore, notAfter, CertificatePath, KeyPath, out var thumbprint);
             FirstThumbprint = thumbprint;
             certificate.Dispose();
 
             SecondCertificatePath = Path.Combine(WorkingDirectory, "server2.pem");
-            SecondKeyPath = Path.Combine(WorkingDirectory, "server2.key");
+            SecondKeyPath = Path.Combine(WorkingDirectory, "private", "server2.key");
             var secondCertificate = CreatePemCertificate(notBefore, notAfter.AddDays(1), SecondCertificatePath, SecondKeyPath, out var secondThumbprint);
             SecondThumbprint = secondThumbprint;
             secondCertificate.Dispose();
@@ -319,6 +542,9 @@ public class HttpsServerCertificateRuntimeState_Tests
         {
             using var privateKey = RSA.Create(2048);
             var request = new CertificateRequest("CN=AdapterFrameworkHostTest", privateKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var san = new SubjectAlternativeNameBuilder();
+            san.AddDnsName("AdapterFrameworkHostTest.example.com");
+            request.CertificateExtensions.Add(san.Build());
             var certificate = request.CreateSelfSigned(notBefore, notAfter);
 
             File.WriteAllText(certificatePath, certificate.ExportCertificatePem());
@@ -331,7 +557,7 @@ public class HttpsServerCertificateRuntimeState_Tests
 
     private sealed class TestLogger : ILogger
     {
-        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public List<(LogLevel Level, EventId EventId, string Message)> Entries { get; } = [];
 
         public IDisposable BeginScope<TState>(TState state)
         {
@@ -345,7 +571,7 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception exception, Func<TState, Exception, string> formatter)
         {
-            Entries.Add((logLevel, formatter(state, exception)));
+            Entries.Add((logLevel, eventId, formatter(state, exception)));
         }
     }
 

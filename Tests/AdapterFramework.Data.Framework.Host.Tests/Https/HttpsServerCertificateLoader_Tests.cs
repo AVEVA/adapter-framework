@@ -17,7 +17,10 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using AdapterFramework.Data.Framework.Host.Configuration;
+using AdapterFramework.Data.Framework.Host.Helpers;
 using AdapterFramework.Data.Framework.Host.Https;
+using AdapterFramework.Data.Framework.Host.Tests.Helpers;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace AdapterFramework.Data.Framework.Host.Tests.Https;
@@ -32,10 +35,10 @@ public class HttpsServerCertificateLoader_Tests
             SelectionMode = (CertificateSelectionMode)999,
         };
 
-        var result = HttpsServerCertificateLoader.TryLoad(configuration, DateTime.UtcNow);
+        var result = HttpsServerCertificateLoader.TryLoad(configuration, CertificateFactory.HostNames("loader", "loader.example.com"), NullLogger.Instance);
 
         Assert.False(result.IsSuccess);
-        Assert.Equal("UnsupportedSelector:999", result.FailureCheck);
+        Assert.Contains("Unknown server certificate selection mode", result.FailureCheck, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -50,7 +53,7 @@ public class HttpsServerCertificateLoader_Tests
             ValidationMode = CertificateValidationMode.AllowExpiredAndRevoked,
         };
 
-        var result = HttpsServerCertificateLoader.TryLoad(configuration, DateTime.UtcNow);
+        var result = HttpsServerCertificateLoader.TryLoad(configuration, CertificateFactory.HostNames("loader", "loader.example.com"), NullLogger.Instance);
 
         Assert.False(result.IsSuccess);
         Assert.Equal("CertificateNotFound", result.FailureCheck);
@@ -67,10 +70,31 @@ public class HttpsServerCertificateLoader_Tests
             ValidationMode = CertificateValidationMode.AllowExpiredAndRevoked,
         };
 
-        var result = HttpsServerCertificateLoader.TryLoad(configuration, DateTime.UtcNow);
+        var result = HttpsServerCertificateLoader.TryLoad(configuration, CertificateFactory.HostNames("loader", "loader.example.com"), NullLogger.Instance);
 
         Assert.False(result.IsSuccess);
         Assert.Equal("CertificateNotFound", result.FailureCheck);
+    }
+
+    [Fact]
+    public void TryLoad_MismatchedPrivateKey_PreservesDiagnosticMessage()
+    {
+        using var fixture = new TestCertificateFixture();
+        using var mismatchedKey = RSA.Create(2048);
+        File.WriteAllText(fixture.KeyPath, mismatchedKey.ExportPkcs8PrivateKeyPem());
+        var configuration = new ServerCertificateSettings
+        {
+            SelectionMode = CertificateSelectionMode.Path,
+            Path = fixture.PemPath,
+            KeyPath = fixture.KeyPath,
+            ValidationMode = CertificateValidationMode.AllowExpiredAndRevoked,
+        };
+
+        var result = HttpsServerCertificateLoader.TryLoad(configuration, CertificateFactory.HostNames("loader", "loader.example.com"), NullLogger.Instance);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("CryptographicException", result.FailureCheck, StringComparison.Ordinal);
+        Assert.Contains("key", result.FailureCheck, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -85,11 +109,12 @@ public class HttpsServerCertificateLoader_Tests
             ValidationMode = CertificateValidationMode.AllowExpiredAndRevoked,
         };
 
-        var result = HttpsServerCertificateLoader.TryLoad(configuration, DateTime.UtcNow);
+        var result = HttpsServerCertificateLoader.TryLoad(configuration, CertificateFactory.HostNames("loader", "loader.example.com"), NullLogger.Instance);
+        using var resolvedCertificate = result.ResolvedCertificate;
 
         Assert.True(result.IsSuccess);
-        Assert.NotNull(result.Certificate);
-        Assert.True(result.Certificate.HasPrivateKey);
+        Assert.NotNull(resolvedCertificate);
+        Assert.True(resolvedCertificate.Leaf.HasPrivateKey);
     }
 
     private sealed class TestCertificateFixture : IDisposable
@@ -104,6 +129,9 @@ public class HttpsServerCertificateLoader_Tests
 
             _privateKey = RSA.Create(2048);
             var request = new CertificateRequest("CN=AdapterFrameworkHostLoaderTest", _privateKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var san = new SubjectAlternativeNameBuilder();
+            san.AddDnsName("loader.example.com");
+            request.CertificateExtensions.Add(san.Build());
             _certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
 
             PemPath = Path.Combine(WorkingDirectory, "server.pem");

@@ -15,11 +15,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Net.Security;
 using System.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using AdapterFramework.Data.Framework.Host.Configuration;
+using AdapterFramework.Data.Framework.Host.Helpers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
@@ -30,56 +33,75 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
 {
     private const int CertificateReloadDebounceMilliseconds = 5000;
     private static readonly TimeSpan ConfiguredCertificateRetryInterval = TimeSpan.FromHours(24);
+    private static readonly TimeSpan CertificateRetirementGracePeriod = TimeSpan.FromMinutes(5);
     private static readonly int[] ExpirationWarningThresholdDays = [30, 14, 7, 1];
 
     private readonly object _sync = new();
     private readonly IConfiguration _configuration;
-    private readonly ILogger _logger;
+    private readonly HostNameSet _hostNames;
+    private readonly ILogger _systemLogger;
     private readonly Func<DateTime> _utcNowProvider;
+    private readonly HashSet<string> _expirationWarningsLogged = new(StringComparer.InvariantCultureIgnoreCase);
+    private readonly List<FileSystemWatcher> _certificateFileWatchers = [];
+    private readonly List<CertificateGeneration> _retiredCertificates = [];
 
     private IDisposable _configurationChangeSubscription;
-    private FileSystemWatcher _certificateFileWatcher;
     private Timer _debounceTimer;
     private Timer _retryTimer;
-
-    private X509Certificate2 _activeCertificate;
-    private X509Certificate2 _lastKnownGoodCertificate;
+    private volatile CertificateGeneration _activeGeneration;
+    private CertificateGeneration _lastKnownGoodGeneration;
+    private CertificateConfigurationSnapshot _configurationSnapshot;
+    private string _pendingRefreshReason;
+    private string _lastFailureCheck;
     private bool _isUnavailable;
     private bool _isServingLastKnownGood;
-    private readonly HashSet<string> _expirationWarningsLogged = new(StringComparer.InvariantCultureIgnoreCase);
+    private bool _started;
+    private bool _disposed;
 
     public HttpsServerCertificateRuntimeState(
         IConfiguration configuration,
-        ILogger logger,
+        HostNameSet hostNames,
+        ILogger systemLogger,
         Func<DateTime> utcNowProvider = null)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(hostNames);
+        ArgumentNullException.ThrowIfNull(systemLogger);
 
         _configuration = configuration;
-        _logger = logger;
+        _hostNames = hostNames;
+        _systemLogger = systemLogger;
         _utcNowProvider = utcNowProvider ?? (() => DateTime.UtcNow);
     }
 
-    public X509Certificate2 GetActiveCertificate()
-    {
-        lock (_sync)
-        {
-            return _activeCertificate;
-        }
-    }
+    public X509Certificate2 GetActiveCertificate() => _activeGeneration?.Certificate.Leaf;
+
+    public SslStreamCertificateContext GetActiveContext() => _activeGeneration?.Context;
 
     public void Start()
     {
         lock (_sync)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_started)
+            {
+                return;
+            }
+
+            _configurationSnapshot = ReadConfigurationSnapshot();
+            if (!RefreshLocked("Startup"))
+            {
+                DisposeCertificateWatchers();
+                throw new HostInitializationException(
+                    "Failed to load the HTTPS server certificate.",
+                    new InvalidOperationException(_lastFailureCheck ?? "No usable certificate is configured."));
+            }
+
             _configurationChangeSubscription = ChangeToken.OnChange(
                 () => _configuration.GetReloadToken(),
-                () => QueueCertificateRefresh("HttpsServerCertificateConfigChanged"));
-
-            _retryTimer = new Timer(_ => Refresh("PeriodicRetry"), null, ConfiguredCertificateRetryInterval, ConfiguredCertificateRetryInterval);
-
-            Refresh("Startup");
+                OnConfigurationChanged);
+            _retryTimer = new Timer(_ => RefreshFromTimer("PeriodicRetry"), null, ConfiguredCertificateRetryInterval, ConfiguredCertificateRetryInterval);
+            _started = true;
         }
     }
 
@@ -87,177 +109,338 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
     {
         lock (_sync)
         {
-            reason ??= "UnknownReason";
-            _debounceTimer ??= new Timer(_ => Refresh(reason), null, Timeout.Infinite, Timeout.Infinite);
+            if (_disposed)
+            {
+                return;
+            }
+
+            _pendingRefreshReason = reason ?? "UnknownReason";
+            _debounceTimer ??= new Timer(OnDebounceTimer, null, Timeout.Infinite, Timeout.Infinite);
             _debounceTimer.Change(CertificateReloadDebounceMilliseconds, Timeout.Infinite);
         }
     }
 
     internal void RefreshNow(string reason)
     {
-        Refresh(reason);
+        lock (_sync)
+        {
+            if (!_disposed)
+            {
+                RefreshLocked(reason);
+            }
+        }
     }
 
     public void Dispose()
     {
         lock (_sync)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
             _configurationChangeSubscription?.Dispose();
             _debounceTimer?.Dispose();
             _retryTimer?.Dispose();
+            DisposeCertificateWatchers();
 
-            if (_certificateFileWatcher is not null)
+            _activeGeneration?.Dispose();
+            _lastKnownGoodGeneration?.Dispose();
+            foreach (var generation in _retiredCertificates)
             {
-                _certificateFileWatcher.Changed -= OnCertificateFileChanged;
-                _certificateFileWatcher.Created -= OnCertificateFileChanged;
-                _certificateFileWatcher.Deleted -= OnCertificateFileChanged;
-                _certificateFileWatcher.Renamed -= OnCertificateFileRenamed;
-                _certificateFileWatcher.Dispose();
-                _certificateFileWatcher = null;
+                generation.Dispose();
             }
+
+            _retiredCertificates.Clear();
+            _activeGeneration = null;
+            _lastKnownGoodGeneration = null;
         }
     }
 
-    private void Refresh(string reason)
+    private void OnConfigurationChanged()
     {
         lock (_sync)
         {
-            ServerCertificateSettings certificateConfiguration;
-            try
+            if (_disposed)
             {
-                certificateConfiguration = GetCertificateConfiguration();
-                ConfigureCertificateFileWatcher(certificateConfiguration);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException
-                                       or FormatException
-                                       or ArgumentException
-                                       or NotSupportedException
-                                       or SecurityException
-                                       or IOException
-                                       or UnauthorizedAccessException)
-            {
-                _logger.LogWarning(ex,
-                    "Unable to read or apply Https.ServerCertificate configuration. Continuing with the current in-memory HTTPS certificate.");
                 return;
             }
 
-            var isStartupOrChange = IsStartupOrChangeReason(reason);
-
-            var loadResult = HttpsServerCertificateLoader.TryLoad(certificateConfiguration, _utcNowProvider());
-            if (loadResult.IsSuccess)
+            var newSnapshot = ReadConfigurationSnapshot();
+            if (_configurationSnapshot == newSnapshot)
             {
-                var wasUnavailable = _isUnavailable;
-                var wasServingLastKnownGood = _isServingLastKnownGood;
-                var previousThumbprint = _activeCertificate?.Thumbprint;
-
-                SetActiveCertificate(loadResult.Certificate);
-                _isUnavailable = false;
-                _isServingLastKnownGood = false;
-
-                if (wasUnavailable)
-                {
-                    _logger.LogInformation(
-                        "HTTPS listener recovered after certificate availability failure. Configured certificate for selection mode {SelectionMode} is now active.",
-                        certificateConfiguration.SelectionMode);
-                }
-
-                if (wasServingLastKnownGood)
-                {
-                    _logger.LogInformation(
-                        "Configured HTTPS certificate for selection mode {SelectionMode} was validated and activated, replacing last-known-good for new connections.",
-                        certificateConfiguration.SelectionMode);
-                }
-
-                if (!string.Equals(previousThumbprint, loadResult.Certificate?.Thumbprint, StringComparison.InvariantCultureIgnoreCase))
-                {
-                    _logger.LogInformation(
-                        "HTTPS certificate update applied for selection mode {SelectionMode}. Active certificate thumbprint is now {Thumbprint}.",
-                        certificateConfiguration.SelectionMode,
-                        loadResult.Certificate?.Thumbprint);
-                }
-
-                foreach (var warning in loadResult.Warnings)
-                {
-                    if (string.Equals(warning, "Expired", StringComparison.InvariantCulture) && !isStartupOrChange)
-                    {
-                        continue;
-                    }
-
-                    _logger.LogWarning("HTTPS certificate warning for selection mode {SelectionMode}: {WarningCheck}.", certificateConfiguration.SelectionMode, warning);
-                }
-
-                LogExpirationWarnings(loadResult.Certificate, _utcNowProvider());
-
                 return;
             }
 
-            _logger.LogWarning("HTTPS configured certificate is invalid. SelectionMode: {SelectionMode}. Failing check: {FailingCheck}.",
-                certificateConfiguration.SelectionMode,
-                loadResult.FailureCheck);
+            _configurationSnapshot = newSnapshot;
+            QueueCertificateRefresh("HttpsServerCertificateConfigChanged");
+        }
+    }
 
-            if (IsLastKnownGoodUsable(certificateConfiguration))
+    private void OnDebounceTimer(object state)
+    {
+        lock (_sync)
+        {
+            if (_disposed)
             {
-                _activeCertificate = _lastKnownGoodCertificate;
-                _isServingLastKnownGood = true;
-                _logger.LogWarning("Serving last-known-good HTTPS certificate for selection mode {SelectionMode}. Resolve configuration issues within appsettings.json and/or point to a replacement certificate in the Thumbprint or Path setting.",
-                    certificateConfiguration.SelectionMode);
-                _isUnavailable = false;
-                LogExpirationWarnings(_lastKnownGoodCertificate, _utcNowProvider());
                 return;
             }
 
-            _activeCertificate = null;
-            _isServingLastKnownGood = false;
+            var reason = _pendingRefreshReason ?? "UnknownReason";
+            _pendingRefreshReason = null;
+            RefreshLocked(reason);
+        }
+    }
 
-            if (!_isUnavailable)
+    private void RefreshFromTimer(string reason)
+    {
+        lock (_sync)
+        {
+            if (!_disposed)
             {
-                _logger.LogCritical(new EventId(5273743, "HttpsCertificateUnavailable"),
-                    "No valid HTTPS certificate is available. Listener is fail-closed until a valid Https.ServerCertificate is configured.");
-                _isUnavailable = true;
+                RefreshLocked(reason);
             }
         }
     }
 
-    private bool IsLastKnownGoodUsable(ServerCertificateSettings configuration)
+    private bool RefreshLocked(string reason)
     {
-        if (_lastKnownGoodCertificate is null)
+        if (_disposed)
         {
+            return false;
+        }
+
+        ServerCertificateSettings certificateConfiguration;
+        try
+        {
+            certificateConfiguration = GetCertificateConfiguration();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException
+                                   or FormatException
+                                   or ArgumentException
+                                   or NotSupportedException
+                                   or SecurityException
+                                   or IOException
+                                   or UnauthorizedAccessException)
+        {
+            _lastFailureCheck = ex.Message;
+            _systemLogger.LogWarning(ex,
+                "Unable to read Https.ServerCertificate configuration. Certificate selection and validation settings must be corrected.");
+            FailClosed(FormatSelector(null), _lastFailureCheck);
+            return false;
+        }
+
+        var loadResult = HttpsServerCertificateLoader.TryLoad(certificateConfiguration, _hostNames, _systemLogger);
+        ConfigureCertificateFileWatchers(certificateConfiguration);
+
+        if (loadResult.IsSuccess)
+        {
+            CertificateGeneration nextGeneration = null;
+            try
+            {
+                nextGeneration = new CertificateGeneration(loadResult.ResolvedCertificate);
+            }
+            catch (Exception ex) when (ex is CryptographicException or InvalidOperationException or ArgumentException)
+            {
+                nextGeneration?.Dispose();
+                loadResult.ResolvedCertificate?.Dispose();
+                _lastFailureCheck = $"CertificateContextCreationFailed: {ex.Message}";
+                _systemLogger.LogWarning(ex, "Unable to create the HTTPS certificate context.");
+                return FailWithLastKnownGood(certificateConfiguration, _lastFailureCheck);
+            }
+
+            var activatedGeneration = nextGeneration;
+            var oldActiveGeneration = _activeGeneration;
+            var oldLastKnownGoodGeneration = _lastKnownGoodGeneration;
+            var wasUnavailable = _isUnavailable;
+            var wasServingLastKnownGood = _isServingLastKnownGood;
+            var previousThumbprint = oldActiveGeneration?.Certificate.Leaf.Thumbprint;
+            _activeGeneration = activatedGeneration;
+            _lastKnownGoodGeneration = activatedGeneration;
+            nextGeneration = null;
+            _lastFailureCheck = null;
+            _isUnavailable = false;
+            _isServingLastKnownGood = false;
+
+            LogActiveCertificate(activatedGeneration.Certificate.Leaf);
+
+            if (wasUnavailable)
+            {
+                _systemLogger.LogInformation(
+                    "HTTPS listener recovered after certificate availability failure. Configured certificate for selection mode {SelectionMode} is now active.",
+                    certificateConfiguration.SelectionMode);
+            }
+
+            if (wasServingLastKnownGood)
+            {
+                _systemLogger.LogInformation(
+                    "Configured HTTPS certificate for selection mode {SelectionMode} was validated and activated, replacing last-known-good for new connections.",
+                    certificateConfiguration.SelectionMode);
+            }
+
+            if (!string.Equals(previousThumbprint, activatedGeneration.Certificate.Leaf.Thumbprint, StringComparison.InvariantCultureIgnoreCase))
+            {
+                _systemLogger.LogInformation(
+                    "HTTPS certificate update applied for selection mode {SelectionMode}. Active certificate thumbprint is now {Thumbprint}.",
+                    certificateConfiguration.SelectionMode,
+                    activatedGeneration.Certificate.Leaf.Thumbprint);
+            }
+
+            foreach (var warning in loadResult.Warnings)
+            {
+                if (!IsStartupOrChangeReason(reason)
+                    && (string.Equals(warning, "Expired", StringComparison.InvariantCulture)
+                        || string.Equals(warning, "NotYetValid", StringComparison.InvariantCulture)
+                        || warning.Contains("not within its validity period", StringComparison.InvariantCultureIgnoreCase)))
+                {
+                    continue;
+                }
+
+                _systemLogger.LogWarning(
+                    "HTTPS certificate warning for selection mode {SelectionMode}, selector {CertificateSelector}, thumbprint {Thumbprint}, NotAfter {NotAfter}: {WarningCheck}.",
+                    certificateConfiguration.SelectionMode,
+                    FormatSelector(certificateConfiguration),
+                    activatedGeneration.Certificate.Leaf.Thumbprint,
+                    activatedGeneration.Certificate.Leaf.NotAfter.ToUniversalTime(),
+                    warning);
+            }
+
+            LogExpirationWarnings(activatedGeneration.Certificate.Leaf, _utcNowProvider());
+
+            if (oldActiveGeneration is not null && !ReferenceEquals(oldActiveGeneration, activatedGeneration))
+            {
+                RetireCertificate(oldActiveGeneration);
+            }
+
+            if (oldLastKnownGoodGeneration is not null
+                && !ReferenceEquals(oldLastKnownGoodGeneration, activatedGeneration)
+                && !ReferenceEquals(oldLastKnownGoodGeneration, oldActiveGeneration))
+            {
+                RetireCertificate(oldLastKnownGoodGeneration);
+            }
+
+            return true;
+        }
+
+        _lastFailureCheck = loadResult.FailureCheck ?? "CertificateValidationFailed";
+        _systemLogger.LogWarning(
+            "HTTPS configured certificate is invalid. SelectionMode: {SelectionMode}. Selector: {CertificateSelector}. Failing check: {FailingCheck}.",
+            certificateConfiguration.SelectionMode,
+            FormatSelector(certificateConfiguration),
+            _lastFailureCheck);
+
+        return FailWithLastKnownGood(certificateConfiguration, _lastFailureCheck);
+    }
+
+    private bool FailWithLastKnownGood(ServerCertificateSettings configuration, string failureCheck)
+    {
+        if (IsLastKnownGoodUsable(configuration, out var lastKnownGoodFailure))
+        {
+            _activeGeneration = _lastKnownGoodGeneration;
+            _isServingLastKnownGood = true;
+            _isUnavailable = false;
+            _systemLogger.LogWarning(
+                "Serving last-known-good HTTPS certificate {Thumbprint} because selector {CertificateSelector} failed: {FailingCheck}. Repair the selector before restarting; a restart with no usable configured certificate will fail closed. For Store mode, update the configured thumbprint with the certificate thumbprint update script.",
+                _lastKnownGoodGeneration.Certificate.Leaf.Thumbprint,
+                FormatSelector(configuration),
+                failureCheck);
+            LogExpirationWarnings(_lastKnownGoodGeneration.Certificate.Leaf, _utcNowProvider());
+            return true;
+        }
+
+        if (lastKnownGoodFailure is not null)
+        {
+            _systemLogger.LogWarning(
+                "Last-known-good HTTPS certificate {Thumbprint} was rejected: {FailingCheck}.",
+                _lastKnownGoodGeneration?.Certificate.Leaf.Thumbprint,
+                lastKnownGoodFailure);
+        }
+
+        var failureDetails = lastKnownGoodFailure is null
+            ? failureCheck
+            : $"{failureCheck}; LastKnownGoodRejected: {lastKnownGoodFailure}";
+        return FailClosed(FormatSelector(configuration), failureDetails);
+    }
+
+    private bool IsLastKnownGoodUsable(ServerCertificateSettings configuration, out string failureCheck)
+    {
+        failureCheck = null;
+        if (_lastKnownGoodGeneration is null)
+        {
+            failureCheck = "NoLastKnownGoodCertificate";
             return false;
         }
 
         try
         {
-            var validationResult = HttpsServerCertificateValidator.Validate(configuration, _lastKnownGoodCertificate, _utcNowProvider());
+            var validationResult = HttpsServerCertificateValidator.Validate(
+                configuration,
+                _lastKnownGoodGeneration.Certificate,
+                _hostNames);
+            failureCheck = validationResult.FailureCheck;
             return validationResult.IsSuccess;
         }
-        catch (Exception ex) when (ex is CryptographicException
-                                   or ObjectDisposedException
-                                   or InvalidOperationException)
+        catch (Exception ex) when (ex is CryptographicException or ObjectDisposedException or InvalidOperationException)
         {
-            _logger.LogWarning(ex,
+            failureCheck = $"{ex.GetType().Name}: {ex.Message}";
+            _systemLogger.LogWarning(ex,
                 "Unable to validate last-known-good HTTPS certificate. Fallback certificate will not be used.");
             return false;
         }
     }
 
-    private void SetActiveCertificate(X509Certificate2 certificate)
+    private bool FailClosed(string selector, string failureCheck)
     {
-        if (certificate is null)
+        _activeGeneration = null;
+        _isServingLastKnownGood = false;
+        if (!_isUnavailable)
+        {
+            _systemLogger.LogCritical(
+                new EventId(5273743, "HttpsCertificateUnavailable"),
+                "No valid HTTPS certificate is available for selector {CertificateSelector}. Failing check: {FailingCheck}. The listener is fail-closed. Restarting now will exit with code 1; repair the certificate selector first. For Store mode, update the configured thumbprint with the certificate thumbprint update script.",
+                selector,
+                failureCheck);
+            _isUnavailable = true;
+        }
+
+        return false;
+    }
+
+    private void RetireCertificate(CertificateGeneration generation)
+    {
+        if (_retiredCertificates.Contains(generation))
         {
             return;
         }
 
-        _activeCertificate = certificate;
-        _lastKnownGoodCertificate = certificate;
+        _retiredCertificates.Add(generation);
+        generation.ScheduleRetirement(CertificateRetirementGracePeriod, retired =>
+        {
+            lock (_sync)
+            {
+                _retiredCertificates.Remove(retired);
+                retired.Dispose();
+            }
+        });
+    }
+
+    private void LogActiveCertificate(X509Certificate2 certificate)
+    {
+        var sanExtension = certificate.Extensions.OfType<X509SubjectAlternativeNameExtension>().FirstOrDefault();
+        var dnsNames = sanExtension?.EnumerateDnsNames() ?? [];
+        _systemLogger.LogInformation(
+            "Server certificate loaded successfully. Subject: {Subject}, SAN: {SANDnsNames}, Thumbprint: {Thumbprint}, NotBefore: {NotBefore}, NotAfter: {NotAfter}",
+            certificate.Subject,
+            string.Join(", ", dnsNames),
+            certificate.Thumbprint,
+            certificate.NotBefore,
+            certificate.NotAfter);
     }
 
     private void LogExpirationWarnings(X509Certificate2 certificate, DateTime utcNow)
     {
-        if (certificate is null)
-        {
-            return;
-        }
-
         var remainingTime = certificate.NotAfter.ToUniversalTime() - utcNow;
         if (remainingTime <= TimeSpan.Zero)
         {
@@ -266,16 +449,13 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
 
         var daysUntilExpiry = remainingTime.Days;
         var hoursUntilExpiry = remainingTime.Hours;
-
         int? currentThreshold = null;
         foreach (var threshold in ExpirationWarningThresholdDays)
         {
-            if (daysUntilExpiry > threshold)
+            if (daysUntilExpiry <= threshold)
             {
-                continue;
+                currentThreshold = threshold;
             }
-
-            currentThreshold = threshold;
         }
 
         if (currentThreshold is null)
@@ -284,179 +464,174 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         }
 
         var warningKey = $"{certificate.Thumbprint}:{currentThreshold.Value}";
-        if (_expirationWarningsLogged.Contains(warningKey))
+        if (!_expirationWarningsLogged.Add(warningKey))
         {
             return;
         }
 
-        _logger.LogWarning(
-            "Certificate role AdapterEndpointCertificate expires in {DaysUntilExpiry} day(s) and {HoursUntilExpiry} hour(s) on {ExpirationDate} (threshold {ThresholdDays} days).",
+        _systemLogger.LogWarning(
+            "Certificate role AdapterEndpointCertificate (thumbprint {Thumbprint}) expires in {DaysUntilExpiry} day(s) and {HoursUntilExpiry} hour(s) on {ExpirationDateUtc:O} (threshold {ThresholdDays} days).",
+            certificate.Thumbprint,
             daysUntilExpiry,
             hoursUntilExpiry,
-            certificate.NotAfter,
+            certificate.NotAfter.ToUniversalTime(),
             currentThreshold.Value);
-
-        _expirationWarningsLogged.Add(warningKey);
     }
 
     private static bool IsStartupOrChangeReason(string reason)
     {
-        if (string.IsNullOrWhiteSpace(reason))
-        {
-            return false;
-        }
-
         return string.Equals(reason, "Startup", StringComparison.InvariantCulture)
-               || reason.StartsWith("HttpsServerCertificate", StringComparison.InvariantCulture);
+               || (!string.IsNullOrWhiteSpace(reason)
+                   && reason.StartsWith("HttpsServerCertificate", StringComparison.InvariantCulture));
     }
 
     private ServerCertificateSettings GetCertificateConfiguration()
     {
-        var defaultConfiguration = new ServerCertificateSettings();
-
-        var selectionMode = defaultConfiguration.SelectionMode;
-        var selectionModeValue = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateSelectionModeKey);
-        if (!TryParseDefinedEnum(selectionModeValue, defaultConfiguration.SelectionMode, out selectionMode))
-        {
-            _logger.LogWarning(
-                "Invalid HTTPS certificate selection mode value '{SelectionModeValue}' configured at {SelectionModeKey}. Falling back to default selection mode {DefaultSelectionMode}.",
-                selectionModeValue,
-                ConfigurationConstants.HttpsServerCertificateSelectionModeKey,
-                defaultConfiguration.SelectionMode);
-        }
-
-        var validationMode = defaultConfiguration.ValidationMode;
-        var validationModeValue = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateValidationModeKey);
-        if (!TryParseDefinedEnum(validationModeValue, defaultConfiguration.ValidationMode, out validationMode))
-        {
-            _logger.LogWarning(
-                "Invalid HTTPS certificate validation mode value '{ValidationModeValue}' configured at {ValidationModeKey}. Falling back to default validation mode {DefaultValidationMode}.",
-                validationModeValue,
-                ConfigurationConstants.HttpsServerCertificateValidationModeKey,
-                defaultConfiguration.ValidationMode);
-        }
-
-        var storeName = defaultConfiguration.StoreName;
-        var storeNameValue = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateStoreNameKey);
-        if (!TryParseDefinedEnum(storeNameValue, defaultConfiguration.StoreName, out storeName))
-        {
-            _logger.LogWarning(
-                "Invalid HTTPS certificate store name value '{StoreNameValue}' configured at {StoreNameKey}. Falling back to default store name {DefaultStoreName}.",
-                storeNameValue,
-                ConfigurationConstants.HttpsServerCertificateStoreNameKey,
-                defaultConfiguration.StoreName);
-        }
-
-        var storeLocation = defaultConfiguration.StoreLocation;
-        var storeLocationValue = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateStoreLocationKey);
-        if (!TryParseDefinedEnum(storeLocationValue, defaultConfiguration.StoreLocation, out storeLocation))
-        {
-            _logger.LogWarning(
-                "Invalid HTTPS certificate store location value '{StoreLocationValue}' configured at {StoreLocationKey}. Falling back to default store location {DefaultStoreLocation}.",
-                storeLocationValue,
-                ConfigurationConstants.HttpsServerCertificateStoreLocationKey,
-                defaultConfiguration.StoreLocation);
-        }
-
-        return new ServerCertificateSettings
-        {
-            SelectionMode = selectionMode,
-            Thumbprint = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateThumbprintKey),
-            Path = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificatePathKey),
-            KeyPath = _configuration.GetValue<string>(ConfigurationConstants.HttpsServerCertificateKeyPathKey),
-            StoreName = storeName,
-            StoreLocation = storeLocation,
-            ValidationMode = validationMode,
-        };
+        var settings = _configuration.GetSection(ConfigurationConstants.ApplicationHttpsSettingsKey)
+            .Get<HttpsSettings>()?.ServerCertificate;
+        return settings
+               ?? throw new InvalidOperationException($"{ConfigurationConstants.HttpsServerCertificateSection} is not configured.");
     }
 
-    private static bool TryParseDefinedEnum<TEnum>(string value, TEnum defaultValue, out TEnum result)
-        where TEnum : struct, Enum
+    private CertificateConfigurationSnapshot ReadConfigurationSnapshot()
     {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            result = defaultValue;
-            return true;
-        }
-
-        if (Enum.TryParse(value, ignoreCase: true, out TEnum parsed)
-            && Enum.IsDefined(typeof(TEnum), parsed))
-        {
-            result = parsed;
-            return true;
-        }
-
-        result = defaultValue;
-        return false;
+        return new CertificateConfigurationSnapshot(
+            _configuration[ConfigurationConstants.HttpsServerCertificateSelectionModeKey],
+            _configuration[ConfigurationConstants.HttpsServerCertificateThumbprintKey],
+            _configuration[ConfigurationConstants.HttpsServerCertificatePathKey],
+            _configuration[ConfigurationConstants.HttpsServerCertificateKeyPathKey],
+            _configuration[ConfigurationConstants.HttpsServerCertificateStoreNameKey],
+            _configuration[ConfigurationConstants.HttpsServerCertificateStoreLocationKey],
+            _configuration[ConfigurationConstants.HttpsServerCertificateValidationModeKey]);
     }
 
-    private void ConfigureCertificateFileWatcher(ServerCertificateSettings configuration)
+    private static string FormatSelector(ServerCertificateSettings configuration)
     {
-        if (configuration.SelectionMode != CertificateSelectionMode.Path
-            || string.IsNullOrWhiteSpace(configuration.Path))
+        if (configuration is null)
         {
-            DisposeCertificateWatcher();
+            return "unavailable (ServerCertificate configuration is missing or invalid)";
+        }
+
+        return configuration.SelectionMode == CertificateSelectionMode.Store
+            ? $"Thumbprint '{configuration.Thumbprint}'"
+            : $"Path '{configuration.Path}', key path '{configuration.KeyPath}'";
+    }
+
+    private void ConfigureCertificateFileWatchers(ServerCertificateSettings configuration)
+    {
+        DisposeCertificateWatchers();
+        if (configuration.SelectionMode != CertificateSelectionMode.Path)
+        {
             return;
         }
 
-        string fullPath;
-        string directory;
-        string fileName;
+        var watchSpecs = new List<CertificateWatchSpecification>();
+        AddCertificateWatchSpec(configuration.Path, watchSpecs);
+        AddCertificateWatchSpec(configuration.KeyPath, watchSpecs);
+
+        foreach (var watchSpec in watchSpecs)
+        {
+            var directory = watchSpec.Directory;
+            var filter = watchSpec.Filter;
+            try
+            {
+                var watcher = new FileSystemWatcher(directory, filter)
+                {
+                    NotifyFilter = NotifyFilters.CreationTime | NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+                };
+                watcher.Changed += OnCertificateFileChanged;
+                watcher.Created += OnCertificateFileChanged;
+                watcher.Deleted += OnCertificateFileChanged;
+                watcher.Renamed += OnCertificateFileRenamed;
+                watcher.Error += OnCertificateWatcherError;
+                watcher.EnableRaisingEvents = true;
+                _certificateFileWatchers.Add(watcher);
+            }
+            catch (Exception ex) when (ex is ArgumentException
+                                       or IOException
+                                       or NotSupportedException
+                                       or SecurityException
+                                       or UnauthorizedAccessException)
+            {
+                _systemLogger.LogWarning(ex,
+                    "Unable to watch HTTPS certificate path under '{Directory}' with filter '{Filter}'. Certificate loading continues; file changes may not be observed.",
+                    directory,
+                    filter);
+            }
+        }
+    }
+
+    private void AddCertificateWatchSpec(string certificatePath, List<CertificateWatchSpecification> watchSpecs)
+    {
+        if (string.IsNullOrWhiteSpace(certificatePath))
+        {
+            return;
+        }
+
         try
         {
-            fullPath = Path.GetFullPath(configuration.Path);
-            directory = Path.GetDirectoryName(fullPath);
-            fileName = Path.GetFileName(fullPath);
+            var fullPath = Path.GetFullPath(certificatePath);
+            var targetDirectory = Path.GetDirectoryName(fullPath);
+            var filter = Path.GetFileName(fullPath);
+            if (string.IsNullOrWhiteSpace(targetDirectory) || string.IsNullOrWhiteSpace(filter))
+            {
+                return;
+            }
+
+            while (!Directory.Exists(targetDirectory))
+            {
+                var parentDirectory = Path.GetDirectoryName(targetDirectory);
+                var missingDirectoryName = Path.GetFileName(targetDirectory);
+                if (string.IsNullOrWhiteSpace(parentDirectory) || string.IsNullOrWhiteSpace(missingDirectoryName))
+                {
+                    _systemLogger.LogWarning(
+                        "Unable to watch HTTPS certificate path '{CertificatePath}' because its directory does not exist.",
+                        certificatePath);
+                    return;
+                }
+
+                filter = missingDirectoryName;
+                targetDirectory = parentDirectory;
+            }
+
+            if (!watchSpecs.Any(spec =>
+                    string.Equals(spec.Directory, targetDirectory, GetPathComparison())
+                    && string.Equals(spec.Filter, filter, GetPathComparison())))
+            {
+                watchSpecs.Add(new CertificateWatchSpecification(targetDirectory, filter));
+            }
         }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or SecurityException or IOException or UnauthorizedAccessException)
+
+        catch (Exception ex) when (ex is ArgumentException
+                                   or IOException
+                                   or NotSupportedException
+                                   or SecurityException
+                                   or UnauthorizedAccessException)
         {
-            _logger.LogWarning(ex,
-                "Unable to watch HTTPS certificate file path '{CertificatePath}'. File watch disabled until configuration is corrected.",
-                configuration.Path);
-            DisposeCertificateWatcher();
-            return;
+            _systemLogger.LogWarning(ex,
+                "Unable to configure a watcher for HTTPS certificate path '{CertificatePath}'.",
+                certificatePath);
         }
-
-        if (string.IsNullOrWhiteSpace(directory) || string.IsNullOrWhiteSpace(fileName))
-        {
-            DisposeCertificateWatcher();
-            return;
-        }
-
-        if (_certificateFileWatcher is not null
-            && string.Equals(_certificateFileWatcher.Path, directory, StringComparison.InvariantCultureIgnoreCase)
-            && string.Equals(_certificateFileWatcher.Filter, fileName, StringComparison.InvariantCultureIgnoreCase))
-        {
-            return;
-        }
-
-        DisposeCertificateWatcher();
-
-        _certificateFileWatcher = new FileSystemWatcher(directory, fileName)
-        {
-            NotifyFilter = NotifyFilters.CreationTime | NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
-            EnableRaisingEvents = true,
-        };
-
-        _certificateFileWatcher.Changed += OnCertificateFileChanged;
-        _certificateFileWatcher.Created += OnCertificateFileChanged;
-        _certificateFileWatcher.Deleted += OnCertificateFileChanged;
-        _certificateFileWatcher.Renamed += OnCertificateFileRenamed;
     }
 
-    private void DisposeCertificateWatcher()
+    private static StringComparison GetPathComparison()
     {
-        if (_certificateFileWatcher is null)
+        return OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+    }
+
+    private void DisposeCertificateWatchers()
+    {
+        foreach (var watcher in _certificateFileWatchers)
         {
-            return;
+            watcher.Changed -= OnCertificateFileChanged;
+            watcher.Created -= OnCertificateFileChanged;
+            watcher.Deleted -= OnCertificateFileChanged;
+            watcher.Renamed -= OnCertificateFileRenamed;
+            watcher.Error -= OnCertificateWatcherError;
+            watcher.Dispose();
         }
 
-        _certificateFileWatcher.Changed -= OnCertificateFileChanged;
-        _certificateFileWatcher.Created -= OnCertificateFileChanged;
-        _certificateFileWatcher.Deleted -= OnCertificateFileChanged;
-        _certificateFileWatcher.Renamed -= OnCertificateFileRenamed;
-        _certificateFileWatcher.Dispose();
-        _certificateFileWatcher = null;
+        _certificateFileWatchers.Clear();
     }
 
     private void OnCertificateFileChanged(object sender, FileSystemEventArgs e)
@@ -467,5 +642,65 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
     private void OnCertificateFileRenamed(object sender, RenamedEventArgs e)
     {
         QueueCertificateRefresh("HttpsServerCertificateFileRenamed");
+    }
+
+    private void OnCertificateWatcherError(object sender, ErrorEventArgs e)
+    {
+        _systemLogger.LogWarning(e.GetException(),
+            "HTTPS certificate file watcher failed. Re-creating it and refreshing the certificate.");
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            DisposeCertificateWatchers();
+            QueueCertificateRefresh("HttpsServerCertificateWatcherError");
+        }
+    }
+
+    private sealed record CertificateConfigurationSnapshot(
+        string SelectionMode,
+        string Thumbprint,
+        string Path,
+        string KeyPath,
+        string StoreName,
+        string StoreLocation,
+        string ValidationMode);
+
+    private sealed record CertificateWatchSpecification(string Directory, string Filter);
+
+    private sealed class CertificateGeneration : IDisposable
+    {
+        private Timer _retirementTimer;
+        private bool _disposed;
+
+        public CertificateGeneration(ResolvedServerCertificate certificate)
+        {
+            Certificate = certificate ?? throw new ArgumentNullException(nameof(certificate));
+            Context = SslStreamCertificateContext.Create(certificate.Leaf, certificate.Intermediates, offline: true);
+        }
+
+        public ResolvedServerCertificate Certificate { get; }
+
+        public SslStreamCertificateContext Context { get; }
+
+        public void ScheduleRetirement(TimeSpan delay, Action<CertificateGeneration> callback)
+        {
+            _retirementTimer = new Timer(_ => callback(this), null, delay, Timeout.InfiniteTimeSpan);
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _retirementTimer?.Dispose();
+            Certificate.Dispose();
+        }
     }
 }
