@@ -24,7 +24,11 @@ namespace AdapterFramework.Data.Framework.Host.Https;
 
 internal sealed class HttpsServerCertificateLoader
 {
-    public static HttpsServerCertificateLoadResult TryLoad(ServerCertificateSettings configuration, HostNameSet hostNames, ILogger logger)
+    public static HttpsServerCertificateLoadResult TryLoad(
+        ServerCertificateSettings configuration,
+        HostNameSet hostNames,
+        ILogger logger,
+        ResolvedServerCertificate reusableStoreCertificate = null)
     {
         if (configuration is null)
         {
@@ -48,8 +52,14 @@ internal sealed class HttpsServerCertificateLoader
 
         try
         {
-            var resolvedCertificate = ServerCertificateProvider.Resolve(configuration, hostNames, logger, logWarnings: false);
-            return new HttpsServerCertificateLoadResult(true, resolvedCertificate, null, resolvedCertificate.Warnings ?? []);
+            var resolvedCertificate = ServerCertificateProvider.Resolve(
+                configuration,
+                hostNames,
+                logger,
+                false,
+                reusableStoreCertificate,
+                out var warnings);
+            return new HttpsServerCertificateLoadResult(true, resolvedCertificate, null, warnings);
         }
         catch (InvalidOperationException ex) when (ex.Message.StartsWith("No server certificate was found", StringComparison.Ordinal))
         {

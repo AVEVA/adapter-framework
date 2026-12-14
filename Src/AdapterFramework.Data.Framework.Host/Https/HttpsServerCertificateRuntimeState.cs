@@ -32,6 +32,8 @@ namespace AdapterFramework.Data.Framework.Host.Https;
 internal sealed class HttpsServerCertificateRuntimeState : IDisposable
 {
     private const int CertificateReloadDebounceMilliseconds = 5000;
+    private const int HttpsCertificateUnavailableEventId = 5273743;
+    private const string HttpsCertificateUnavailableEventName = "HttpsCertificateUnavailable";
     private static readonly TimeSpan ConfiguredCertificateRetryInterval = TimeSpan.FromHours(24);
     private static readonly TimeSpan CertificateRetirementGracePeriod = TimeSpan.FromMinutes(5);
     private static readonly int[] ExpirationWarningThresholdDays = [30, 14, 7, 1];
@@ -232,26 +234,38 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             return false;
         }
 
-        var loadResult = HttpsServerCertificateLoader.TryLoad(certificateConfiguration, _hostNames, _systemLogger);
+        var reusableStoreCertificate = _lastKnownGoodGeneration?.MatchesStoreSelector(certificateConfiguration) == true
+            ? _lastKnownGoodGeneration.Certificate
+            : null;
+        var loadResult = HttpsServerCertificateLoader.TryLoad(
+            certificateConfiguration,
+            _hostNames,
+            _systemLogger,
+            reusableStoreCertificate);
         ConfigureCertificateFileWatchers(certificateConfiguration);
 
         if (loadResult.IsSuccess)
         {
-            CertificateGeneration nextGeneration = null;
+            var reusesLastKnownGood = ReferenceEquals(loadResult.ResolvedCertificate, reusableStoreCertificate)
+                                      && reusableStoreCertificate is not null;
+            CertificateGeneration createdGeneration = null;
             try
             {
-                nextGeneration = new CertificateGeneration(loadResult.ResolvedCertificate);
+                if (!reusesLastKnownGood)
+                {
+                    createdGeneration = new CertificateGeneration(loadResult.ResolvedCertificate, certificateConfiguration);
+                }
             }
             catch (Exception ex) when (ex is CryptographicException or InvalidOperationException or ArgumentException)
             {
-                nextGeneration?.Dispose();
+                createdGeneration?.Dispose();
                 loadResult.ResolvedCertificate?.Dispose();
                 _lastFailureCheck = $"CertificateContextCreationFailed: {ex.Message}";
                 _systemLogger.LogWarning(ex, "Unable to create the HTTPS certificate context.");
                 return FailWithLastKnownGood(certificateConfiguration, _lastFailureCheck);
             }
 
-            var activatedGeneration = nextGeneration;
+            var activatedGeneration = reusesLastKnownGood ? _lastKnownGoodGeneration : createdGeneration;
             var oldActiveGeneration = _activeGeneration;
             var oldLastKnownGoodGeneration = _lastKnownGoodGeneration;
             var wasUnavailable = _isUnavailable;
@@ -259,7 +273,8 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             var previousThumbprint = oldActiveGeneration?.Certificate.Leaf.Thumbprint;
             _activeGeneration = activatedGeneration;
             _lastKnownGoodGeneration = activatedGeneration;
-            nextGeneration = null;
+            createdGeneration = null;
+
             _lastFailureCheck = null;
             _isUnavailable = false;
             _isServingLastKnownGood = false;
@@ -398,8 +413,8 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         if (!_isUnavailable)
         {
             _systemLogger.LogCritical(
-                new EventId(5273743, "HttpsCertificateUnavailable"),
-                "No valid HTTPS certificate is available for selector {CertificateSelector}. Failing check: {FailingCheck}. The listener is fail-closed. Restarting now will exit with code 1; repair the certificate selector first. For Store mode, update the configured thumbprint with the certificate thumbprint update script.",
+                new EventId(HttpsCertificateUnavailableEventId, HttpsCertificateUnavailableEventName),
+                "HttpsCertificateUnavailable: No valid HTTPS certificate is available for selector {CertificateSelector}. Failing check: {FailingCheck}. The listener is fail-closed. Restarting now will exit with code 1; repair the certificate selector first. For Store mode, update the configured thumbprint with your deployment's certificate thumbprint update script.",
                 selector,
                 failureCheck);
             _isUnavailable = true;
@@ -676,15 +691,28 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         private Timer _retirementTimer;
         private bool _disposed;
 
-        public CertificateGeneration(ResolvedServerCertificate certificate)
+        public CertificateGeneration(ResolvedServerCertificate certificate, ServerCertificateSettings settings)
         {
             Certificate = certificate ?? throw new ArgumentNullException(nameof(certificate));
             Context = SslStreamCertificateContext.Create(certificate.Leaf, certificate.Intermediates, offline: true);
+            SelectionMode = settings.SelectionMode;
+            Thumbprint = ServerCertificateProvider.NormalizeThumbprint(settings.Thumbprint);
         }
 
         public ResolvedServerCertificate Certificate { get; }
 
         public SslStreamCertificateContext Context { get; }
+
+        private CertificateSelectionMode SelectionMode { get; }
+
+        private string Thumbprint { get; }
+
+        public bool MatchesStoreSelector(ServerCertificateSettings settings)
+        {
+            return settings.SelectionMode == CertificateSelectionMode.Store
+                   && SelectionMode == CertificateSelectionMode.Store
+                   && string.Equals(Thumbprint, ServerCertificateProvider.NormalizeThumbprint(settings.Thumbprint), StringComparison.Ordinal);
+        }
 
         public void ScheduleRetirement(TimeSpan delay, Action<CertificateGeneration> callback)
         {
