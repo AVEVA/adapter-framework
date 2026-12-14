@@ -1,4 +1,4 @@
-﻿// Copyright 2018-2026 AVEVA Group Limited
+// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -15,10 +15,14 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Net;
+using System.Net.Security;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -127,6 +131,12 @@ public static class SystemHost
         }
         catch (Exception ex)
         {
+            if (ex is HostInitializationException)
+            {   
+                _systemLogger?.LogCritical(ex.InnerException, ex.Message);
+                Environment.Exit(1);
+            }
+
             if (ex.InnerException is AddressInUseException)
             {
                 // We don't want to restart in this case, so the exception is only logged.
@@ -141,25 +151,38 @@ public static class SystemHost
 
     private static IHostBuilder CreateHostBuilder(string[] args)
     {
-
-        Port = EdgeSystemHelper.GetPortNumber(_configuration);
-        HostHelper.TryResolveHostNameWindows(_systemLogger, out string hostName);
-
-        // If bind address is not set and authentication mode is None, default to loopback address
-        var authMode = _configuration.GetValue<string>(ConfigurationConstants.AuthModeKey);
-        ConfigurationConstants.AuthModeEnum? authModeEnum =
-            Enum.TryParse(authMode, true, out ConfigurationConstants.AuthModeEnum parsed) ? parsed : null;
-        if ((authModeEnum is null || authModeEnum == ConfigurationConstants.AuthModeEnum.None) &&
-            string.IsNullOrWhiteSpace(_configuration[ConfigurationConstants.ApplicationBindAddressKey]))
+        IPAddress bindAddress = null;
+        HostNameSet hostNames = null;
+        try
         {
-            _configuration[ConfigurationConstants.ApplicationBindAddressKey] = ConfigurationConstants.LoopbackBindAddr;
-        }
+            // If bind address is not set and authentication mode is None, default to loopback address
+            var authMode = _configuration.GetValue<string>(ConfigurationConstants.AuthModeKey);
+            ConfigurationConstants.AuthModeEnum? authModeEnum =
+                Enum.TryParse(authMode, true, out ConfigurationConstants.AuthModeEnum parsed) ? parsed : null;
+            if ((authModeEnum is null || authModeEnum == ConfigurationConstants.AuthModeEnum.None) &&
+                string.IsNullOrWhiteSpace(_configuration[ConfigurationConstants.ApplicationBindAddressKey]))
+            {
+                _configuration[ConfigurationConstants.ApplicationBindAddressKey] = ConfigurationConstants.LoopbackBindAddr;
+            }
 
-        // Base address is 127.0.0.1 if loopback and hostname if available and non-loopback or wildcard (ex. 0.0.0.0) for accessibility
-        var bindAddr = EdgeSystemHelper.GetBindAddress(_configuration);
-        var baseAddr = (HostHelper.IsValidHostName(hostName) && !HostHelper.IsLoopback(bindAddr)) ? hostName : ConfigurationConstants.LoopbackBindAddr;
-        MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
-        BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, baseAddr, Port);
+            bindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
+            Port = EdgeSystemHelper.GetHttpsPort(_configuration);
+            MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
+
+            hostNames = HostNameResolver.Resolve();
+            if (hostNames.FQDN is null)
+            {
+                _systemLogger.LogWarning("Could not resolve the FQDN for {ShortName}. Using the short name for the base address and certificate name checks.", hostNames.ShortName);
+            }
+
+            // Loopback binds are only reachable via 127.0.0.1; otherwise use the host name the certificate is issued for.
+            var baseHost = HostHelper.IsLoopback(bindAddress) ? ConfigurationConstants.LoopbackBindAddr : hostNames.FQDN ?? hostNames.ShortName;
+            BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, baseHost, Port);
+        }
+        catch (Exception e)
+        {            
+            throw new HostInitializationException("Critical error occurred while initializing the host.", e);
+        }
 
         return Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
             .ConfigureServices((_, services) =>
@@ -170,7 +193,7 @@ public static class SystemHost
                 services.Configure<HostOptions>(option =>
                 {
                     option.ShutdownTimeout = TimeSpan.FromMinutes(5);
-                });
+                });                
             })
             .ConfigureAppConfiguration((_, configurationBuilder) =>
             {
@@ -181,11 +204,6 @@ public static class SystemHost
             {
                 webBuilder.UseStartup(context => new Startup(context.Configuration, _logManager));
                 webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
-                webBuilder.UseUrls(string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, EdgeSystemHelper.GetBindAddress(_configuration), EdgeSystemHelper.GetPortNumber(_configuration)));
-                webBuilder.ConfigureKestrel(serverOptions =>
-                {
-                    serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
-                });
                 webBuilder.ConfigureLogging((logging) =>
                 {
                     logging.ClearProviders();
@@ -197,6 +215,36 @@ public static class SystemHost
                     _aspNetLogger = new DataFrameworkLogger(AspNetLogSourceName, loggerConfiguration, _loggingDirectoryPath);
                     logging.AddProvider(new EdpAspNetLoggingProvider(_aspNetLogger));
                 });
+                webBuilder.ConfigureKestrel(serverOptions =>
+                {
+                    serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
+
+                    ServerCertificateSettings serverCertificateSettings = null;
+                    CertificateRotationState certRotationState = null;
+
+                    try
+                    {
+                        serverCertificateSettings = EdgeSystemHelper.GetServerCertificateSettings(_configuration);
+                        certRotationState = CertificateRotationState.Initialize(serverCertificateSettings, hostNames, _systemLogger);
+                    }
+                    catch (Exception e)
+                    {
+                        throw new HostInitializationException("Failed to load the HTTPS server certificate.", e);
+                    }
+
+                    serverOptions.Listen(bindAddress, Port, listenOptions =>
+                    {
+                        listenOptions.UseHttps(new TlsHandshakeCallbackOptions
+                        {
+                            OnConnection = _ => ValueTask.FromResult(new SslServerAuthenticationOptions
+                            {
+                                ServerCertificateContext = certRotationState.GetCurrentContext()
+                            })
+                        });
+
+                        listenOptions.Protocols = HttpProtocols.Http1;
+                    });
+                });                
             });
     }
 

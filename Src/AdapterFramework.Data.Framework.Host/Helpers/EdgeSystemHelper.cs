@@ -1,4 +1,4 @@
-﻿// Copyright 2018-2026 AVEVA Group Limited
+// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -40,26 +40,14 @@ public static class EdgeSystemHelper
             Environment.Exit(0);
         }
     }
-
-    internal static int GetPortNumber(IConfiguration configuration)
-    {
-        var portNumber = configuration.GetValue<int>(ConfigurationConstants.ApplicationPortKey);
-
-        if (portNumber < ConfigurationConstants.MinPortNumber || portNumber > ConfigurationConstants.MaxPortNumber)
-        {
-            throw new ArgumentException($"Invalid port number '{portNumber}' specified in appSettings file. Port must be in the range of [{ConfigurationConstants.MinPortNumber},{ConfigurationConstants.MaxPortNumber}].");
-        }
-
-        return portNumber;
-    }
-
+    
     internal static IPAddress GetBindAddress(IConfiguration configuration)
     {
         var bindAddress = configuration.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey);
 
         if (string.IsNullOrWhiteSpace(bindAddress))
         {
-            throw new ApplicationSettingsException($"{ConfigurationConstants.ApplicationBindAddressKey} is not configured.");
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} is not configured.");
         }
 
         bindAddress = bindAddress.Trim();
@@ -73,12 +61,17 @@ public static class EdgeSystemHelper
             }
             catch (Exception ex)
             {
-                throw new ApplicationSettingsException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' is not a valid IP address and could not be resolved as a hostname.", ex);
+                throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' is not a valid IP address and could not be resolved as a hostname.", ex);
             }
 
             if (resolvedAddresses == null || resolvedAddresses.Length == 0)
             {
-                throw new ApplicationSettingsException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to no IPv4 addresses.");
+                throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to no IPv4 addresses.");
+            }
+
+            if (resolvedAddresses.Length > 1)
+            {
+                throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to multiple IPv4 addresses ({string.Join(", ", resolvedAddresses.Select(a => a.ToString()))}). Specify a single IP address.");
             }
 
             return resolvedAddresses[0];
@@ -86,10 +79,39 @@ public static class EdgeSystemHelper
 
         if (ip.AddressFamily != AddressFamily.InterNetwork)
         {
-            throw new ApplicationSettingsException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' must be an IPv4 address.");
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' must be an IPv4 address.");
         }
 
         return ip;
+    }
+
+    internal static int GetHttpsPort(IConfiguration configuration)
+    {
+        var httpsSettings = configuration.GetSection(ConfigurationConstants.ApplicationHttpsSettingsKey).Get<HttpsSettings>();
+        if (httpsSettings == null)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationHttpsSettingsKey} is not configured.");
+        }
+
+        if (httpsSettings.Port == 0)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationPortKey} is not configured.");
+        }
+
+        var httpsPort = httpsSettings.Port;
+        if (httpsPort < ConfigurationConstants.MinPortNumber || httpsPort > ConfigurationConstants.MaxPortNumber)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationPortKey} '{httpsPort}' is invalid. It must be between {ConfigurationConstants.MinPortNumber} and {ConfigurationConstants.MaxPortNumber}.");
+        }
+
+        return httpsPort;
+    }
+
+    internal static ServerCertificateSettings GetServerCertificateSettings(IConfiguration configuration)
+    {
+        var httpsSettings = configuration.GetSection(ConfigurationConstants.ApplicationHttpsSettingsKey).Get<HttpsSettings>();
+
+        return httpsSettings?.ServerCertificate;
     }
 
     internal static int GetMaxActiveAwaitableScopes(IConfiguration configuration)

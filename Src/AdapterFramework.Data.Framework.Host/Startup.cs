@@ -47,7 +47,6 @@ using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Helpers;
 using AdapterFramework.Data.Framework.Host.Interfaces;
 using AdapterFramework.Data.Framework.Host.SystemMiddleware;
-using AdapterFramework.Data.Framework.Logger;
 using AdapterFramework.Data.Framework.MessageProcessor;
 using AdapterFramework.Data.Framework.Messages.Awaitable;
 using AdapterFramework.Data.Framework.Registry;
@@ -135,8 +134,7 @@ public class Startup
             });
         });
 
-        // Here is the system logger that will be registered.
-        // This is created here rather than by DI because it is needed.
+        // Here is the system logger that will be registered which was created earlier in the SystemHost.
         var edgeSystemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
 
         if (SystemHost.EnforceBetaTimeout)

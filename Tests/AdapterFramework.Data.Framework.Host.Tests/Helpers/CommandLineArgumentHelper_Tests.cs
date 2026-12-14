@@ -82,7 +82,10 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             "{" +
               "\"ApplicationSettings\": {" +
                  $"\"Port\": {portFromFile}," +
-                 $"\"ApplicationDataDirectory\": \"{dataDirectoryFromFile}\"" +
+                 $"\"ApplicationDataDirectory\": \"{dataDirectoryFromFile}\"," +
+                 "\"Https\": {" + 
+                    $"\"Port\": {portFromFile}" + 
+                 "}" +
               "}" +
             "}";
 

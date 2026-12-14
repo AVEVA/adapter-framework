@@ -17,8 +17,9 @@ namespace AdapterFramework.Data.Framework.Host.Configuration;
 internal static class ConfigurationConstants
 {
     internal const string ApplicationDataDirectoryKey = "ApplicationSettings:ApplicationDataDirectory";
-    internal const string ApplicationPortKey = "ApplicationSettings:Port";
+    internal const string ApplicationPortKey = "ApplicationSettings:Https:Port";
     internal const string ApplicationBindAddressKey = "ApplicationSettings:BindAddress";
+    internal const string ApplicationHttpsSettingsKey = "ApplicationSettings:Https";
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
     internal const string AuthModeKey = "ApplicationSettings:Authentication:Mode";
@@ -36,7 +37,8 @@ internal static class ConfigurationConstants
     internal const string InstanceParameter = "--instance:";
     internal const string KerberosLocalGroupParameter = "--kerberoslocalgroup:";
     internal const string KerberosLocalGroupSidParameter = "--kerberoslocalgroupsid:";
-    internal const string BaseUri = "http://{0}:{1}";
+
+    internal const string BaseUri = "https://{0}:{1}";
 
     internal const int MinPortNumber = 1024;
     internal const int MaxPortNumber = 49151;
