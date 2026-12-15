@@ -23,6 +23,7 @@ public static class BufferingConstants
     public const string DataBufferFilePrefix = "data";
     public const int DefaultVolatileMemorySizeMb = 20;
     public const int BufferRetryInterval = 250; // ms
+    public const int IdleWaitTimeout = 30_000; // ms
     public const int MessageTypeLength = 1;
     public const int ValuesCountLength = 4;
     public const int ProcessTimeTicksLength = 8;

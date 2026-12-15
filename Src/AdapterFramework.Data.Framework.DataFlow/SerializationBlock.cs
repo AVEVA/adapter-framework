@@ -15,6 +15,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -50,6 +51,11 @@ public class SerializationBlock : BaseBlock<Message>
     private readonly Action<ISerializedOmfMessage> _flushAction;
     private readonly ISerializer _serializer;
     private readonly ICompressor _compressor;
+    private readonly IStreamSerializer _streamSerializer;
+    private readonly IStreamCompressor _streamCompressor;
+
+    // Only the worker serializes, so one buffer serves every message.
+    private readonly MemoryStream _compressionBuffer = new();
     private readonly ILogger _logger;
     private readonly int _maxByteCount;
     private readonly OmfVersion _omfVersion;
@@ -93,6 +99,8 @@ public class SerializationBlock : BaseBlock<Message>
         _maxByteCount = maxByteCount;
         _serializer = serializer;
         _compressor = compressor;
+        _streamSerializer = serializer as IStreamSerializer;
+        _streamCompressor = compressor as IStreamCompressor;
         _flushAction = flushAction;
         _logger = logger;
         _omfVersion = omfVersion;
@@ -148,38 +156,6 @@ public class SerializationBlock : BaseBlock<Message>
         throw new NotImplementedException();
     }
 
-    private static ArraySegment<T> GetArraySegment<T>(T[] array, int maxSegmentLength, ref int offset)
-    {
-        int remaining = array.Length - offset;
-
-        int segmentLength = Math.Min(remaining, maxSegmentLength);
-
-        var segment = new ArraySegment<T>(array, offset, segmentLength);
-
-        offset += segmentLength;
-
-        return segment;
-    }
-
-    private static ArraySegment<object> GetArraySegment(
-        object[] array,
-        StreamData streamData,
-        int maxSegmentLength,
-        ref int offset)
-    {
-        int remaining = array.Length - offset;
-
-        int segmentLength = Math.Min(remaining, maxSegmentLength);
-
-        var segment = new ArraySegment<object>(array, offset, segmentLength);
-
-        offset += segmentLength;
-
-        streamData.Values = [.. segment];
-
-        return segment;
-    }
-
     private static int GetStreamDataValuesCount<T>(ArraySegment<T> items, MessageType type)
     {
         if (type != MessageType.StaticData && type != MessageType.DynamicData && type != MessageType.Instance)
@@ -231,7 +207,7 @@ public class SerializationBlock : BaseBlock<Message>
 
         // The public processor validates synchronously so callers see oversize failures. Keep this
         // check for messages posted directly to the block, using this block's serializer and limit.
-        var bytes = SerializeWithWrapper(new Dictionary<string, RangeDeleteMessage[]>
+        var bytes = SerializeAndCompress(new Dictionary<string, RangeDeleteMessage[]>
         {
             ["streamingdata"] = [message],
         });
@@ -281,7 +257,7 @@ public class SerializationBlock : BaseBlock<Message>
             relationshipsSegment = new ArraySegment<Link>(message.Relationships, 0, message.RelationshipCount);
         }
 
-        var bytes = SerializeWithWrapper(new InstanceMessageWrapper
+        var bytes = SerializeAndCompress(new InstanceMessageWrapper
         {
             StreamingData = streamingDataSegment,
             Entities = entitiesSegment,
@@ -301,7 +277,7 @@ public class SerializationBlock : BaseBlock<Message>
             {
                 // Without streaming data the full payload is exactly the payload without streaming data.
                 var bytesWithoutStreamingData = message.StreamingDataObjectCount > 0
-                    ? SerializeWithWrapper(new InstanceMessageWrapper
+                    ? SerializeAndCompress(new InstanceMessageWrapper
                     {
                         Events = eventsSegment,
                         Entities = entitiesSegment,
@@ -323,15 +299,18 @@ public class SerializationBlock : BaseBlock<Message>
 
             if (message.StreamingDataObjectCount > 0)
             {
-                var streamingDataBytes = SerializeWithWrapper(new InstanceMessageWrapper
-                {
-                    StreamingData = streamingDataSegment,
-                });
+                // Without events, entities and relationships the full payload is exactly the streaming data payload.
+                var streamingDataBytes = message.EventsCount > 0 || message.EntitiesCount > 0 || message.RelationshipCount > 0
+                    ? SerializeAndCompress(new InstanceMessageWrapper
+                    {
+                        StreamingData = streamingDataSegment,
+                    })
+                    : bytes;
 
                 if (streamingDataBytes.Length > _maxByteCount)
                 {
                     _logger.LogTrace("The Instance message's StreamingData byte count {StreamingDataByteCount} is larger than {MaxByteCount}. Flushing the StreamingData in chunks.", streamingDataBytes.Length, _maxByteCount);
-                    FlushInChunksInstance(streamingDataSegment.ToArray(), streamingDataBytes.Length, message.MessageAction, message.PartitionKey, new Slice(sidecar, ScopeSidecarKind.StreamingData));
+                    FlushInChunks(streamingDataSegment, streamingDataBytes.Length, new Slice(sidecar, ScopeSidecarKind.StreamingData), StreamingDataChunks(message.MessageAction, message.PartitionKey));
                 }
                 else
                 {
@@ -400,7 +379,7 @@ public class SerializationBlock : BaseBlock<Message>
             }
 
             var chunk = groups.CreateWrapper(chunkStart, chunkEnd);
-            var bytes = SerializeWithWrapper(chunk);
+            var bytes = SerializeAndCompress(chunk);
             bytesPerItem = (double)bytes.Length / Math.Max(1, chunkItemCount);
 
             if (bytes.Length <= _maxByteCount)
@@ -448,17 +427,17 @@ public class SerializationBlock : BaseBlock<Message>
 
         if (wrapper.Events.Count > 0)
         {
-            FlushInChunksInstance(wrapper.Events.ToArray(), byteCount, messageAction, slice: eventSlice);
+            FlushInChunks(wrapper.Events, byteCount, eventSlice, InstanceChunks<Event>(chunk => new InstanceMessageWrapper { Events = chunk }, messageAction));
         }
 
         if (wrapper.Entities.Count > 0)
         {
-            FlushInChunksInstance(wrapper.Entities.ToArray(), byteCount, messageAction, slice: entitySlice);
+            FlushInChunks(wrapper.Entities, byteCount, entitySlice, InstanceChunks<StaticStreamData>(chunk => new InstanceMessageWrapper { Entities = chunk }, messageAction));
         }
 
         if (wrapper.Relationships.Count > 0)
         {
-            FlushInChunksInstance(wrapper.Relationships.ToArray(), byteCount, messageAction, slice: relationshipSlice);
+            FlushInChunks(wrapper.Relationships, byteCount, relationshipSlice, InstanceChunks<Link>(chunk => new InstanceMessageWrapper { Relationships = chunk }, messageAction));
         }
     }
 
@@ -484,7 +463,7 @@ public class SerializationBlock : BaseBlock<Message>
             relationshipsSegment = new ArraySegment<Link>(message.Relationships, 0, message.RelationshipCount);
         }
 
-        var bytes = SerializeWithWrapper(new SchemaMessageWrapper
+        var bytes = SerializeAndCompress(new SchemaMessageWrapper
         {
             Types = typesSegment,
             Streams = streamsSegment,
@@ -501,11 +480,12 @@ public class SerializationBlock : BaseBlock<Message>
 
             if (message.TypeCount > 0)
             {
-                var typesBytes = SerializeWithWrapper(new SchemaMessageWrapper { Types = typesSegment, });
+                var typesBytes = SerializeAndCompress(new SchemaMessageWrapper { Types = typesSegment, });
 
                 if (typesBytes.Length > _maxByteCount)
                 {
-                    FlushInChunksSchema(typesSegment.ToArray(), typesBytes.Length, message.MessageAction, message.PartitionKey, new Slice(sidecar, ScopeSidecarKind.Types));
+                    FlushInChunks(typesSegment, typesBytes.Length, new Slice(sidecar, ScopeSidecarKind.Types),
+                        SchemaChunks<DataType>(chunk => new SchemaMessageWrapper { Types = chunk }, message.MessageAction, message.PartitionKey));
                 }
                 else
                 {
@@ -516,11 +496,12 @@ public class SerializationBlock : BaseBlock<Message>
 
             if (message.ContainerCount > 0)
             {
-                var streamsBytes = SerializeWithWrapper(new SchemaMessageWrapper { Streams = streamsSegment, });
+                var streamsBytes = SerializeAndCompress(new SchemaMessageWrapper { Streams = streamsSegment, });
 
                 if (streamsBytes.Length > _maxByteCount)
                 {
-                    FlushInChunksSchema(streamsSegment.ToArray(), streamsBytes.Length, message.MessageAction, message.PartitionKey, new Slice(sidecar, ScopeSidecarKind.Containers));
+                    FlushInChunks(streamsSegment, streamsBytes.Length, new Slice(sidecar, ScopeSidecarKind.Containers),
+                        SchemaChunks<DataStream>(chunk => new SchemaMessageWrapper { Streams = chunk }, message.MessageAction, message.PartitionKey));
                 }
                 else
                 {
@@ -531,11 +512,12 @@ public class SerializationBlock : BaseBlock<Message>
 
             if (message.RelationshipCount > 0)
             {
-                var linksBytes = SerializeWithWrapper(new SchemaMessageWrapper { Relationships = relationshipsSegment, });
+                var linksBytes = SerializeAndCompress(new SchemaMessageWrapper { Relationships = relationshipsSegment, });
 
                 if (linksBytes.Length > _maxByteCount)
                 {
-                    FlushInChunksSchema(relationshipsSegment.ToArray(), linksBytes.Length, message.MessageAction, message.PartitionKey, new Slice(sidecar, ScopeSidecarKind.Relationships));
+                    FlushInChunks(relationshipsSegment, linksBytes.Length, new Slice(sidecar, ScopeSidecarKind.Relationships),
+                        SchemaChunks<Link>(chunk => new SchemaMessageWrapper { Relationships = chunk }, message.MessageAction, message.PartitionKey));
                 }
                 else
                 {
@@ -563,7 +545,7 @@ public class SerializationBlock : BaseBlock<Message>
         MessageAction messageAction,
         PartitionKey? partitionKey = null)
     {
-        var bytes = SerializeArray(array);
+        var bytes = SerializeAndCompress(array);
 
         var byteCount = bytes.Length;
 
@@ -571,7 +553,7 @@ public class SerializationBlock : BaseBlock<Message>
 
         if (over)
         {
-            FlushInChunks(array, byteCount, messageType, messageAction, partitionKey);
+            FlushInChunks(new ArraySegment<T>(array), byteCount, default, OmfDataChunks<T>(messageType, messageAction, partitionKey));
         }
         else
         {
@@ -590,250 +572,139 @@ public class SerializationBlock : BaseBlock<Message>
         }
     }
 
-    private byte[] SerializeWithWrapper<T>(T wrapper)
+    private byte[] SerializeAndCompress<T>(T value)
     {
-        return _compressor?.Compress(_serializer.Serialize(wrapper))
-            ?? _serializer.Serialize(wrapper);
+        if (_compressor is null)
+        {
+            return _serializer.Serialize(value);
+        }
+
+        if (_streamSerializer is null || _streamCompressor is null)
+        {
+            var bytes = _serializer.Serialize(value);
+            return _compressor.Compress(bytes) ?? bytes;
+        }
+
+        // Compress while serializing, so a large payload is never held in memory uncompressed.
+        _compressionBuffer.SetLength(0);
+        using (var compression = _streamCompressor.CreateCompressionStream(_compressionBuffer))
+        {
+            _streamSerializer.Serialize(compression, value);
+        }
+
+        return _compressionBuffer.ToArray();
     }
 
-    private byte[] SerializeArray<T>(T[] array)
+    /// <summary>
+    /// Splits <paramref name="items"/> into evenly sized chunks and flushes each one, splitting again any chunk that is still too large.
+    /// </summary>
+    /// <param name="items">The items to send.</param>
+    /// <param name="byteCount">The serialized size the number of chunks is estimated from.</param>
+    /// <param name="slice">Locates the first item within the grouped message, for scope tracking.</param>
+    /// <param name="chunks">Serializes and flushes a chunk, and handles a single item that is too large on its own.</param>
+    private void FlushInChunks<T>(ArraySegment<T> items, int byteCount, Slice slice, ChunkHandlers<T> chunks)
     {
-        return _compressor?.Compress(_serializer.Serialize(array))
-            ?? _serializer.Serialize(array);
-    }
-
-    private void FlushInChunksSchema<T>(T[] array, int byteCount, MessageAction messageAction, PartitionKey? partitionKey, Slice slice = default)
-    {
-        if (typeof(T) != typeof(DataType) && typeof(T) != typeof(DataStream) && typeof(T) != typeof(Link))
+        if (items.Count == 0)
         {
             return;
         }
 
-        SetTuningParameters(array, byteCount, out int maxSegmentLength, out var numberOfSegments, out var offset);
+        var chunkCount = (byteCount / _maxByteCount) + 1;
+        var chunkLength = (items.Count + chunkCount - 1) / chunkCount;
 
-        for (int i = 0; i < numberOfSegments; ++i)
+        for (var offset = 0; offset < items.Count; offset += chunkLength)
         {
-            var segment = GetArraySegment(array, maxSegmentLength, ref offset);
-
-            if (segment.Count == 0)
-            {
-                return;
-            }
-
-            byte[] bytes = typeof(T) switch
-            {
-                var t when t == typeof(DataType) => SerializeWithWrapper(new SchemaMessageWrapper { Types = segment.Cast<DataType>().ToArray() }),
-                var t when t == typeof(DataStream) => SerializeWithWrapper(new SchemaMessageWrapper { Streams = segment.Cast<DataStream>().ToArray() }),
-                var t when t == typeof(Link) => SerializeWithWrapper(new SchemaMessageWrapper { Relationships = segment.Cast<Link>().ToArray() }),
-                _ => throw new InvalidOperationException($"Unsupported schema type for chunking: {typeof(T).Name}"),
-            };
+            var chunk = items.Slice(offset, Math.Min(chunkLength, items.Count - offset));
+            var chunkSlice = slice.At(offset);
+            var bytes = chunks.Serialize(chunk);
 
             if (bytes.Length > _maxByteCount)
             {
-                if (segment.Count == 1)
+                if (chunk.Count == 1)
                 {
-                    _logger.LogError("One {Type} is too big to be sent and cannot be reduced. Final byte size {ByteCount}, max {MaxByteCount}.", typeof(T).Name, bytes.Length, _maxByteCount);
-                    Discard(slice, segment.Offset, 1, bytes.Length);
+                    chunks.FlushOversizeItem(chunk[0], bytes.Length, chunkSlice);
                 }
                 else
                 {
-                    FlushInChunksSchema(segment.ToArray(), bytes.Length, messageAction, partitionKey, slice.At(segment.Offset));
+                    FlushInChunks(chunk, bytes.Length, chunkSlice, chunks);
                 }
+            }
+            else if (bytes.Length <= EmptyMessageLength)
+            {
+                // Do not flush a "[]" message.
+                DiscardEmptyBody(chunkSlice.Membership(0, chunk.Count));
             }
             else
             {
-                Flush(segment.Count, MessageType.Schema, bytes, messageAction, partitionKey, membership: slice.Membership(segment.Offset, segment.Count));
+                chunks.Flush(chunk, bytes, chunkSlice);
             }
         }
     }
 
-    private void FlushInChunksInstance<T>(T[] array, int byteCount, MessageAction messageAction, PartitionKey? partitionKey = null, Slice slice = default)
+    private ChunkHandlers<T> SchemaChunks<T>(Func<ArraySegment<T>, SchemaMessageWrapper> wrap, MessageAction messageAction, PartitionKey? partitionKey) => new(
+        chunk => SerializeAndCompress(wrap(chunk)),
+        (chunk, bytes, slice) => Flush(chunk.Count, MessageType.Schema, bytes, messageAction, partitionKey, membership: slice.Membership(0, chunk.Count)),
+        (_, byteCount, slice) => DiscardOversizeItem(typeof(T).Name, byteCount, slice));
+
+    private ChunkHandlers<T> InstanceChunks<T>(Func<ArraySegment<T>, InstanceMessageWrapper> wrap, MessageAction messageAction) => new(
+        chunk => SerializeAndCompress(wrap(chunk)),
+        (chunk, bytes, slice) => Flush(chunk.Count, MessageType.Instance, bytes, messageAction, resourceCounts: GetInstanceResourceCounts<T>(chunk.Count),
+            membership: slice.Membership(0, chunk.Count)),
+        (_, byteCount, slice) => DiscardOversizeItem(typeof(T).Name, byteCount, slice));
+
+    private ChunkHandlers<StreamData> StreamingDataChunks(MessageAction messageAction, PartitionKey? partitionKey) => new(
+        chunk => SerializeAndCompress(new InstanceMessageWrapper { StreamingData = chunk }),
+        (chunk, bytes, slice) =>
+        {
+            var valueCount = GetStreamDataValuesCount(chunk, MessageType.Instance);
+            Flush(valueCount, MessageType.Instance, bytes, messageAction, partitionKey, new OmfResourceCounts(valueCount, 0, 0), slice.Membership(0, chunk.Count));
+        },
+        (streamData, byteCount, slice) => FlushValuesInChunks(streamData, byteCount, MessageType.Instance, messageAction, partitionKey, slice.ValuesOfFirstStream()));
+
+    // OMF 1.2 types, containers and data. Only OMF 1.2 gets here, and it has no scopes to report discards to.
+    private ChunkHandlers<T> OmfDataChunks<T>(MessageType messageType, MessageAction messageAction, PartitionKey? partitionKey) => new(
+        chunk => SerializeAndCompress<IEnumerable<T>>(chunk),
+        (chunk, bytes, slice) =>
+        {
+            var valueCount = GetStreamDataValuesCount(chunk, messageType);
+            Flush(valueCount, messageType, bytes, messageAction, partitionKey, GetStreamValueResourceCounts(messageType, valueCount), slice.Membership(0, chunk.Count));
+        },
+        (item, byteCount, slice) =>
+        {
+            if (item is StreamData streamData)
+            {
+                FlushValuesInChunks(streamData, byteCount, messageType, messageAction, partitionKey, slice.ValuesOfFirstStream());
+            }
+            else
+            {
+                _logger.LogError("One message of type {Type} is too big to be sent and cannot be reduced. Final byte size {ByteCount}, max {MaxByteCount}.", messageType, byteCount, _maxByteCount);
+            }
+        });
+
+    /// <summary>
+    /// Sends the values of one stream that is too large for a single message as several messages for the same stream.
+    /// </summary>
+    private void FlushValuesInChunks(StreamData streamData, int byteCount, MessageType messageType, MessageAction messageAction, PartitionKey? partitionKey, Slice slice) =>
+        FlushInChunks(new ArraySegment<object>([.. streamData.Values]), byteCount, slice, new ChunkHandlers<object>(
+            chunk =>
+            {
+                streamData.Values = chunk;
+                return messageType == MessageType.Instance
+                    ? SerializeAndCompress(new InstanceMessageWrapper { StreamingData = new ArraySegment<StreamData>([streamData]) })
+                    : SerializeAndCompress(new[] { streamData });
+            },
+            (chunk, bytes, chunkSlice) => Flush(chunk.Count, messageType, bytes, messageAction, partitionKey, GetStreamValueResourceCounts(messageType, chunk.Count),
+                chunkSlice.Membership(0, chunk.Count)),
+            (_, valueByteCount, chunkSlice) =>
+            {
+                _logger.LogError("One message of type OmfData is too big to be sent and cannot be reduced. Final byte size {ByteCount}, max {MaxByteCount}.", valueByteCount, _maxByteCount);
+                Discard(chunkSlice, 0, 1, valueByteCount);
+            }));
+
+    private void DiscardOversizeItem(string typeName, int byteCount, Slice slice)
     {
-        if (typeof(T) != typeof(StaticStreamData) && typeof(T) != typeof(Event) && typeof(T) != typeof(Link) && typeof(T) != typeof(StreamData))
-        {
-            return;
-        }
-
-        SetTuningParameters(array, byteCount, out int maxSegmentLength, out var numberOfSegments, out var offset);
-
-        for (int i = 0; i < numberOfSegments; ++i)
-        {
-            var segment = GetArraySegment(array, maxSegmentLength, ref offset);
-
-            if (segment.Count == 0)
-            {
-                return;
-            }
-
-            byte[] bytes = typeof(T) switch
-            {
-                var t when t == typeof(StaticStreamData) => SerializeWithWrapper(new InstanceMessageWrapper { Entities = segment.Cast<StaticStreamData>().ToArray() }),
-                var t when t == typeof(Event) => SerializeWithWrapper(new InstanceMessageWrapper { Events = segment.Cast<Event>().ToArray() }),
-                var t when t == typeof(Link) => SerializeWithWrapper(new InstanceMessageWrapper { Relationships = segment.Cast<Link>().ToArray() }),
-                var t when t == typeof(StreamData) => SerializeWithWrapper(new InstanceMessageWrapper { StreamingData = segment.Cast<StreamingDataInstance>().ToArray() }),
-            };
-
-            if (bytes.Length > _maxByteCount)
-            {
-                if (typeof(T) == typeof(StreamData))
-                {
-                    FlushInChunks(segment.ToArray(), bytes.Length, MessageType.Instance, messageAction, partitionKey, slice.At(segment.Offset));
-                }
-                else if (segment.Count == 1)
-                {
-                    _logger.LogError("One {Type} is too big to be sent and cannot be reduced. Final byte size {ByteCount}, max {MaxByteCount}.", typeof(T).Name, bytes.Length, _maxByteCount);
-                    Discard(slice, segment.Offset, 1, bytes.Length);
-                }
-                else
-                {
-                    FlushInChunksInstance(segment.ToArray(), bytes.Length, messageAction, slice: slice.At(segment.Offset));
-                }
-            }
-            else
-            {
-                if (typeof(T) == typeof(StreamData))
-                {
-                    var count = GetStreamDataValuesCount(segment, MessageType.Instance);
-                    Flush(count, MessageType.Instance, bytes, messageAction, partitionKey, new OmfResourceCounts(count, 0, 0), slice.Membership(segment.Offset, segment.Count));
-                }
-                else
-                {
-                    Flush(segment.Count, MessageType.Instance, bytes, messageAction, resourceCounts: GetInstanceResourceCounts<T>(segment.Count),
-                        membership: slice.Membership(segment.Offset, segment.Count));
-                }
-            }
-        }
-    }
-
-    private void FlushInChunks<T>(
-        T[] array,
-        int byteCount,
-        MessageType messageType,
-        MessageAction messageAction,
-        PartitionKey? partitionKey = null,
-        Slice slice = default)
-    {
-        SetTuningParameters(array, byteCount, out int maxSegmentLength, out var numberOfSegments, out var offset);
-
-        for (int i = 0; i < numberOfSegments; ++i)
-        {
-            var segment = GetArraySegment(array, maxSegmentLength, ref offset);
-
-            if (segment.Count == 0)
-            {
-                return;
-            }
-
-            byte[] bytes = null;
-
-            if (messageType == MessageType.Instance)
-            {
-                bytes = SerializeWithWrapper(new InstanceMessageWrapper { StreamingData = segment.Cast<StreamingDataInstance>().ToArray() });
-            }
-            else
-            {
-                bytes = _compressor?.Compress(_serializer.Serialize<IEnumerable<T>>(segment)) ??
-                            _serializer.Serialize<IEnumerable<T>>(segment);
-            }
-
-            if (bytes.Length > _maxByteCount)
-            {
-                // worst case, recursive call plus copying data to new array chunk...
-                // very low probability of ever getting here
-                if (array.Length == 1)
-                {
-                    if (messageType == MessageType.DynamicData || messageType == MessageType.StaticData || messageType == MessageType.Instance)
-                    {
-                        if (array is StreamData[] dataArray)
-                        {
-                            FlushInChunksData([.. dataArray[0].Values], byteCount, dataArray[0], messageType, messageAction, partitionKey, slice.ValuesOfFirstStream());
-                        }
-                        else
-                        {
-                            // Only OMF 1.2 reaches this drop, and it has no scopes to report it to.
-                            _logger.LogError("Data array cannot be converted to {Type}. Skipping the message.", nameof(StreamData));
-                        }
-                    }
-                    else
-                    {
-                        // very unlikely. Requires a single type or container to be so big that it is > _maxByteCount
-                        // Only OMF 1.2 reaches this drop, and it has no scopes to report it to.
-                        _logger.LogError("One message of type {Type} is too big to be sent and cannot be reduced. " +
-                                         "Final byte size {ByteCount}, max {MaxByteCount}.", messageType, byteCount, _maxByteCount);
-                        return;
-                    }
-                }
-                else
-                {
-                    FlushInChunks(segment.ToArray(), bytes.Length, messageType, messageAction, partitionKey, slice.At(segment.Offset));
-                }
-            }
-            else
-            {
-                // do not flush [] message
-                if (bytes.Length <= EmptyMessageLength)
-                {
-                    DiscardEmptyBody(slice.Membership(segment.Offset, segment.Count));
-                    return;
-                }
-
-                var count = GetStreamDataValuesCount(segment, messageType);
-                Flush(count, messageType, bytes, messageAction, partitionKey, GetStreamValueResourceCounts(messageType, count), slice.Membership(segment.Offset, segment.Count));
-            }
-        }
-    }
-
-    private void FlushInChunksData(
-        object[] array,
-        int byteCount,
-        StreamData streamData,
-        MessageType messageType,
-        MessageAction messageAction,
-        PartitionKey? partitionKey = null,
-        Slice slice = default)
-    {
-        SetTuningParameters(array, byteCount, out int maxSegmentLength, out var numberOfSegments, out var offset);
-
-        for (int i = 0; i < numberOfSegments; ++i)
-        {
-            var segment = GetArraySegment(array, streamData, maxSegmentLength, ref offset);
-
-            if (segment.Count == 0)
-            {
-                return;
-            }
-
-            byte[] bytes = null;
-
-            if (messageType == MessageType.Instance)
-            {
-                bytes = SerializeWithWrapper(new InstanceMessageWrapper { StreamingData = new ArraySegment<StreamData>([streamData]) });
-            }
-            else
-            {
-                bytes = _compressor?.Compress(_serializer.Serialize(new[] { streamData })) ??
-                               _serializer.Serialize(new[] { streamData });
-            }
-
-            if (bytes.Length > _maxByteCount)
-            {
-                // worst case, recursive call plus copying data to new array chunk...
-                // very low probability of ever getting here
-                if (array.Length <= 1)
-                {
-                    _logger.LogError("One message of type OmfData is too big to be sent and cannot be reduced. " +
-                                     "Final byte size {ByteCount}, max {MaxByteCount}.", byteCount, _maxByteCount);
-                    Discard(slice, segment.Offset, segment.Count, bytes.Length);
-                    return;
-                }
-
-                FlushInChunksData([.. segment], bytes.Length, streamData, messageType, messageAction, partitionKey, slice.At(segment.Offset));
-            }
-            else
-            {
-                Flush(segment.Count, messageType, bytes, messageAction, partitionKey, GetStreamValueResourceCounts(messageType, segment.Count), slice.Membership(segment.Offset, segment.Count));
-            }
-        }
+        _logger.LogError("One {Type} is too big to be sent and cannot be reduced. Final byte size {ByteCount}, max {MaxByteCount}.", typeName, byteCount, _maxByteCount);
+        Discard(slice, 0, 1, byteCount);
     }
 
     private void Flush(
@@ -930,27 +801,6 @@ public class SerializationBlock : BaseBlock<Message>
         _coordinator?.CloseMaterialization(barrier.Scope);
     }
 
-    private void SetTuningParameters<T>(
-        IReadOnlyCollection<T> array,
-        int byteCount,
-        out int maxSegmentLength,
-        out int numberOfSegments,
-        out int offset)
-    {
-        var factor = (byteCount / _maxByteCount) + 1;
-
-        maxSegmentLength = array.Count / factor;
-        var delta = array.Count - (maxSegmentLength * factor);
-
-        if (delta > 0)
-        {
-            maxSegmentLength = maxSegmentLength + (delta / factor) + 1;
-        }
-
-        numberOfSegments = factor;
-        offset = 0;
-    }
-
     /// <summary>
     /// Locates an array being chunked within the grouped message whose <see cref="ScopeSidecar"/> describes it.
     /// </summary>
@@ -984,6 +834,17 @@ public class SerializationBlock : BaseBlock<Message>
             return membership;
         }
     }
+
+    /// <summary>
+    /// How <see cref="FlushInChunks{T}"/> serializes and flushes the chunks of one kind of item.
+    /// </summary>
+    /// <param name="Serialize">Serializes and compresses a chunk.</param>
+    /// <param name="Flush">Flushes a chunk that fits in a message.</param>
+    /// <param name="FlushOversizeItem">Handles a single item that is too large on its own, given its serialized size.</param>
+    private sealed record ChunkHandlers<T>(
+        Func<ArraySegment<T>, byte[]> Serialize,
+        Action<ArraySegment<T>, byte[], Slice> Flush,
+        Action<T, int, Slice> FlushOversizeItem);
 
     /// <summary>
     /// Counts the groups of related instances which were too large for a single message and had to be split.

@@ -53,10 +53,9 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
     private readonly int _maxFlushTime;
     private readonly Dictionary<string, List<object>> _dynamicMessages;
     private readonly Dictionary<PartitionKey, Dictionary<string, List<object>>> _dynamicMessagesWithPartitionKey;
+    private readonly BatchCounter _batch;
     private List<Link> _relationships;    
-    private int _maxBatchCount;
     private int _totalStreamingDataCount;    
-    private int _totalInstanceCount;
     private List<StaticStreamData> _staticMessages;    
     private List<EventMessage> _eventMessages;    
     private MessageAction _messageAction;
@@ -145,7 +144,7 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
             throw new ArgumentOutOfRangeException(nameof(maxBatchCount), string.Format(CultureInfo.InvariantCulture, OutOfRangeExceptionTemplate, MinBatchCount));
         }
 
-        _maxBatchCount = maxBatchCount;
+        _batch = new BatchCounter(maxBatchCount, logger);
 
         if (maxFlushTime < MinFlushTime)
         {
@@ -176,6 +175,26 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
             _batchSizeChanged(logger, previousBatchCount, newBatchCount, null);
         }
     }
+
+    #region Public Methods
+
+    /// <inheritdoc/>
+    /// <remarks>A <see cref="StateMessage"/> changes the batch size immediately, ahead of messages that are already queued.</remarks>
+    public override bool Post(Message message)
+    {
+        _batch.ApplyBatchSize(message);
+        return base.Post(message);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>A <see cref="StateMessage"/> changes the batch size immediately, ahead of messages that are already queued.</remarks>
+    public override Task<bool> PostAsync(Message message)
+    {
+        _batch.ApplyBatchSize(message);
+        return base.PostAsync(message);
+    }
+
+    #endregion
 
     #region Protected Methods
 
@@ -212,8 +231,8 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
                 SetMessageActionAndFlushOnChange(bulkedData.MessageAction);
                 ProcessBulkedData(bulkedData);
                 break;
-            case StateMessage state:
-                ProcessState(state);
+            case StateMessage:
+                ProcessState();
                 break;
             case ScopeSealBarrier seal:
                 ProcessSeal(seal);
@@ -297,9 +316,9 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
         _relationships ??= new List<Link>(DefaultListCapacity);
         Track(relationship.Scope)?.AddEntry(ScopeSidecarKind.Relationships, _relationships.Count, relationship.Scope);
         _relationships.Add(relationship.Relationship);
-        _totalInstanceCount++;
+        _batch.Add(null, 1);
 
-        if (_totalInstanceCount >= _maxBatchCount)
+        if (_batch.IsFull(null))
         {
             Flush(_messageAction);
         }
@@ -309,7 +328,7 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
     {
         ProcessIncomingData(data);
 
-        if (_totalInstanceCount >= _maxBatchCount)
+        if (_batch.IsFull(data.PartitionKey))
         {
             Flush(_messageAction);
         }
@@ -331,9 +350,9 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
         sidecar?.AddEntry(ScopeSidecarKind.Events, _eventMessages.Count, eventMessage.Scope);
         _eventMessages.Add(eventMessage);
 
-        _totalInstanceCount++;
+        _batch.Add(null, 1);
 
-        if (_totalInstanceCount >= _maxBatchCount)
+        if (_batch.IsFull(null))
         {
             Flush(_messageAction);
         }
@@ -365,9 +384,9 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
             Metadata = staticData.Metadata,
         });
 
-        _totalInstanceCount++;
+        _batch.Add(null, 1);
 
-        if (_totalInstanceCount >= _maxBatchCount)
+        if (_batch.IsFull(null))
         {
             Flush(_messageAction);
         }
@@ -375,27 +394,24 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
 
     private void ProcessBulkedData(BulkDataMessage bulkedData)
     {
-        if (IsOverLimit(bulkedData.Instances.Count))
+        if (_batch.IsOverLimit(bulkedData.PartitionKey, bulkedData.Instances.Count))
         {
             ProcessIncomingDataBulkInChunks(bulkedData);
         }
         else
         {
             AddBulkedValues(bulkedData);
-            if (_totalInstanceCount >= _maxBatchCount)
+            if (_batch.IsFull(bulkedData.PartitionKey))
             {
                 Flush(_messageAction);
             }
         }
     }
 
-    private void ProcessState(StateMessage state)
+    // The new size was applied when the state message was posted; this only flushes a batch that is already full.
+    private void ProcessState()
     {
-        LogBatchSizeChanged(Logger, _maxBatchCount, state.BatchCount);
-
-        _maxBatchCount = state.BatchCount;
-
-        if (_maxBatchCount <= _totalInstanceCount)
+        if (_batch.AnyFull)
         {
             Flush(_messageAction);
         }
@@ -430,7 +446,7 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
 
     private void FlushBuffered(MessageAction messageAction)
     {
-        if (_totalInstanceCount == 0)
+        if (_batch.Count == 0)
         {
             return;
         }
@@ -486,13 +502,13 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
 #pragma warning restore CA2000 // Dispose objects before losing scope
 
                 _flush(instanceMessageWithPartitionKey);
-                _totalInstanceCount -= streamingDataTotalCount;
                 _lastFlush = Environment.TickCount;
             }
 
             _dynamicMessagesWithPartitionKey.Clear();
+            _batch.ClearPartitions();
 
-            if (_totalInstanceCount == 0)
+            if (_batch.Count == 0)
             {
                 return;
             }
@@ -574,14 +590,14 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
         _eventMessages = null;
         _relationships = null;
         _totalStreamingDataCount = 0;
-        _totalInstanceCount = 0;
+        _batch.Clear();
         _dynamicMessages.Clear();
         _lastFlush = Environment.TickCount;
     }
 
     private bool FlushDue()
     {
-        return Environment.TickCount - _lastFlush >= _maxFlushTime && _totalInstanceCount > 0;
+        return Environment.TickCount - _lastFlush >= _maxFlushTime && _batch.Count > 0;
     }
 
     private void ProcessIncomingData(DataMessage data)
@@ -591,8 +607,8 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
             var dynamicValues = GetValuesCollectionFromDynamicMessagesWithPartitionKey(data.PartitionKey.Value, data.Id);
 
             Track(data.Scope)?.AddValues(data.PartitionKey, data.Id, data.Scope, dynamicValues.Count, 1);
-            dynamicValues.Add(data.Instance);            
-            _totalInstanceCount++;
+            dynamicValues.Add(data.Instance);
+            _batch.Add(data.PartitionKey, 1);
             return;
         }
 
@@ -605,7 +621,7 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
         Track(data.Scope)?.AddValues(null, data.Id, data.Scope, values.Count, 1);
         values.Add(data.Instance);
         _totalStreamingDataCount++;
-        _totalInstanceCount++;
+        _batch.Add(null, 1);
     }
 
     private void ProcessIncomingDataBulkInChunks(BulkDataMessage bulkedData)
@@ -617,10 +633,10 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
             foreach (var dataValue in bulkedData.Instances)
             {
                 Track(bulkedData.Scope)?.AddValues(bulkedData.PartitionKey, bulkedData.Id, bulkedData.Scope, dynamicValues.Count, 1);
-                dynamicValues.Add(dataValue);                
-                _totalInstanceCount++;
+                dynamicValues.Add(dataValue);
+                _batch.Add(bulkedData.PartitionKey, 1);
 
-                if (_totalInstanceCount >= _maxBatchCount)
+                if (_batch.IsFull(bulkedData.PartitionKey))
                 {
                     Flush(_messageAction);
                     dynamicValues = GetValuesCollectionFromDynamicMessagesWithPartitionKey(bulkedData.PartitionKey.Value, bulkedData.Id);
@@ -637,9 +653,9 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
             Track(bulkedData.Scope)?.AddValues(null, bulkedData.Id, bulkedData.Scope, values.Count, 1);
             values.Add(dataValue);
             _totalStreamingDataCount++;
-            _totalInstanceCount++;
+            _batch.Add(null, 1);
 
-            if (_totalInstanceCount >= _maxBatchCount)
+            if (_batch.IsFull(null))
             {
                 Flush(_messageAction);
                 values = GetOrCreateValuesCollection(bulkedData.Id);
@@ -647,15 +663,14 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
         }
     }
 
-    private bool IsOverLimit(int valueUpdatesCount) => _totalInstanceCount + valueUpdatesCount > _maxBatchCount;
-
     private void AddBulkedValues(BulkDataMessage bulkedData)
     {
         if (bulkedData.PartitionKey != null)
         {
             var dynamicValues = GetValuesCollectionFromDynamicMessagesWithPartitionKey(bulkedData.PartitionKey.Value, bulkedData.Id);
             Track(bulkedData.Scope)?.AddValues(bulkedData.PartitionKey, bulkedData.Id, bulkedData.Scope, dynamicValues.Count, bulkedData.Instances.Count);
-            dynamicValues.AddRange(bulkedData.Instances);            
+            dynamicValues.AddRange(bulkedData.Instances);
+            _batch.Add(bulkedData.PartitionKey, bulkedData.Instances.Count);
         }
         else
         {
@@ -663,9 +678,8 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
             Track(bulkedData.Scope)?.AddValues(null, bulkedData.Id, bulkedData.Scope, instances.Count, bulkedData.Instances.Count);
             instances.AddRange(bulkedData.Instances);
             _totalStreamingDataCount += bulkedData.Instances.Count;
+            _batch.Add(null, bulkedData.Instances.Count);
         }
-        
-        _totalInstanceCount += bulkedData.Instances.Count;
     }
 
     private List<object> GetOrCreateValuesCollection(string id)

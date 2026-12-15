@@ -14,6 +14,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using System.Text.Json;
 using AdapterFramework.Data.DataModel;
@@ -287,6 +288,25 @@ public class OmfJsonSerializer_Tests
 
         Assert.NotNull(output);
         Assert.Equal(expectedOutput, Encoding.UTF8.GetString(output));
+    }
+
+    [Fact]
+    public void OmfJsonSerializer_Serialize_ToStream_MatchesSerializedBytes_Test()
+    {
+        var jsonSerializer = new OmfJsonSerializer();
+        var wrapper = new InstanceMessageWrapper
+        {
+            StreamingData = new StreamData[]
+            {
+                new StreamingDataInstance { Id = "s1", Values = new List<object> { new TestClass(), double.NaN, double.PositiveInfinity } },
+                new StreamingDataInstance { Id = "s2", Values = new ArraySegment<object>([1, "two"], 1, 1) },
+            },
+        };
+
+        using var stream = new MemoryStream();
+        jsonSerializer.Serialize(stream, wrapper);
+
+        Assert.Equal(jsonSerializer.Serialize(wrapper), stream.ToArray());
     }
 
     [Fact]

@@ -40,6 +40,7 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
 
     // Separate from _lockObject because StopConsumingInternalDataQueue waits for the consumer while holding _lockObject.
     private readonly object _internalQueueReadLock = new();
+    private readonly MessageAvailableSignal _messageAvailable = new();
 
     private BufferingConfiguration _bufferingConfiguration;
 
@@ -74,6 +75,11 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
     /// </summary>
     public DateTime LastDataProcessedTime => new(Interlocked.Read(ref _lastDataProcessedTimeTicks), DateTimeKind.Utc);
 
+    /// <summary>
+    /// Gets or sets how long the hot buffer consumer waits on an empty buffer before checking it again without being woken.
+    /// </summary>
+    internal TimeSpan IdleWaitTimeout { get; set; } = TimeSpan.FromMilliseconds(BufferingConstants.IdleWaitTimeout);
+
     #endregion
 
     #region Public Methods
@@ -102,6 +108,7 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
                     ProcessTimeTicks = messageReceivedTime.Ticks,
                 };
                 _internalBackedUpMessageQueue.Enqueue(failoverMessage);
+                _messageAvailable.Set();
             }
             else
             {
@@ -217,6 +224,7 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
             _internalPersistentMessageQueue?.Dispose();
             _internalFileQueue?.Dispose();
             _internalDataQueueConsumerCts?.Dispose();
+            _messageAvailable.Dispose();
         }
 
         _disposed = true;
@@ -319,7 +327,7 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
                 }
                 else
                 {
-                    await Task.Delay(BufferingConstants.BufferRetryInterval, _internalDataQueueConsumerCts.Token);
+                    await _messageAvailable.WaitAsync(IdleWaitTimeout, _internalDataQueueConsumerCts.Token);
                 }
             }
         }

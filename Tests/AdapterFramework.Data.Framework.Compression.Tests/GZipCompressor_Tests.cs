@@ -13,6 +13,7 @@
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 using System;
+using System.IO;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -30,6 +31,24 @@ public class GZipCompressor_Tests
 
         Assert.NotNull(result);
         Assert.False(AreSameArrays(testProduct, result));
+    }
+
+    [Fact]
+    public void GZipCompressor_CreateCompressionStream_MatchesCompress()
+    {
+        var data = new byte[100_000];
+        new Random(1).NextBytes(data.AsSpan(0, 1000));
+        var compressor = new GZipCompressor();
+
+        using var destination = new MemoryStream();
+        using (var compression = compressor.CreateCompressionStream(destination))
+        {
+            compression.Write(data, 0, 60_000);
+            compression.Write(data, 60_000, data.Length - 60_000);
+        }
+
+        Assert.True(destination.CanWrite);
+        Assert.Equal(compressor.Compress(data), destination.ToArray());
     }
 
     [Fact]

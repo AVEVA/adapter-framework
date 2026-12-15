@@ -455,9 +455,9 @@ public class ScopeTracking_Tests
         var a = CreateScope(coordinator);
         var bodies = new ConcurrentQueue<ISerializedOmfMessage>();
 
-        // The whole message, the streaming data, and the instance chunk are oversized, so the block splits down to
-        // FlushInChunks, whose chunk then serializes to "[]".
-        var serializer = new EmptyAfterSerializer(oversizedCalls: 3);
+        // The whole message (which is also the streaming data payload) and the instance chunk are oversized, so the block
+        // splits down to FlushInChunks, whose chunk then serializes to "[]".
+        var serializer = new EmptyAfterSerializer(oversizedCalls: 2);
         using var block = CreateSerializationBlock(coordinator, 300, bodies, serializer);
 
         var stream = new StreamingDataInstance { Id = "s", Values = [1] };
@@ -471,7 +471,7 @@ public class ScopeTracking_Tests
         Assert.Equal(OmfAcceptanceOutcome.Discarded, result.Outcome);
         Assert.Equal(OmfReasonCode.EmptyBody, result.Reason.Code);
         Assert.Empty(bodies);
-        Assert.Equal(4, serializer.Calls);
+        Assert.Equal(3, serializer.Calls);
         await a.DisposeAsync();
     }
 

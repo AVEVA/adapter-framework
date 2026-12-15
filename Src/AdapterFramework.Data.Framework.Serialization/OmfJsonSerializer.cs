@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
+using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AdapterFramework.Data.Framework.Abstractions.DataFlow;
@@ -22,7 +23,7 @@ namespace AdapterFramework.Data.Framework.Serialization;
 /// <summary>
 /// An object defining <see cref="OmfJsonSerializer"/> class.
 /// </summary>
-public class OmfJsonSerializer : ISerializer
+public class OmfJsonSerializer : IStreamSerializer
 {
     private readonly JsonSerializerOptions _serializerOptions;
 
@@ -56,6 +57,12 @@ public class OmfJsonSerializer : ISerializer
     public byte[] Serialize<T>(T obj)
     {
         return JsonSerializer.SerializeToUtf8Bytes(obj, _serializerOptions);
+    }
+
+    /// <inheritdoc/>
+    public void Serialize<T>(Stream destination, T objectToBeSerialized)
+    {
+        JsonSerializer.Serialize(destination, objectToBeSerialized, _serializerOptions);
     }
 
     public object Deserialize(byte[] bytes)

@@ -16,6 +16,8 @@ using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -850,6 +852,59 @@ public class SerializationBlock_Tests
         Assert.Equal(new OmfResourceCounts(dataItems.Count, 0, 0), _receivedResourceCounts);
     }
 
+    [Fact]
+    public void SerializationBlock_Post_InstanceMessage_OverSize_StreamingDataOnly_SerializesOnceBeforeSplitting()
+    {
+        var testLogger = new TestLogger();
+        var streamingDataArray = new[]
+        {
+            new StreamingDataInstance { Id = "stream-1", Values = new List<object> { _dataItem } },
+            new StreamingDataInstance { Id = "stream-2", Values = new List<object> { _dataItem } },
+        };
+
+        var rentedArray = ArrayPool<StreamingDataInstance>.Shared.Rent(streamingDataArray.Length);
+        streamingDataArray.CopyTo(rentedArray, 0);
+
+        var instanceMessageByteCount = new OmfJsonSerializer().Serialize(new InstanceMessageWrapper
+        {
+            StreamingData = new ArraySegment<StreamData>(rentedArray, 0, streamingDataArray.Length),
+        }).Length;
+
+        var compressor = new Mock<ICompressor>();
+        compressor.Setup(c => c.Compress(It.IsAny<byte[]>())).Returns((byte[] data) => data);
+
+        using var instanceMessage = new InstanceMessage(rentedArray, null, null, null, streamingDataArray.Length, streamingDataArray.Length, 0, 0, 0, MessageAction.Default, true);
+        using var serializationBlock = new SerializationBlock(null, null, instanceMessageByteCount - 1, testLogger, -1, new OmfJsonSerializer(), compressor.Object, DummyAction, new CancellationToken(), OmfVersion.Omf20);
+
+        serializationBlock.Post(instanceMessage);
+
+        Assert.True(SpinWait.SpinUntil(() => _messageActionTriggerCount == 2, WaitTime));
+        Assert.False(testLogger.AreErrorsWarningsInLog());
+        Assert.Equal(streamingDataArray.Length, _receivedDataCount);
+
+        // The whole payload once, then each of the two chunks.
+        compressor.Verify(c => c.Compress(It.IsAny<byte[]>()), Times.Exactly(3));
+    }
+
+    [Theory]
+    [InlineData(4, 50)]
+    [InlineData(2, 2000)]
+    public void SerializationBlock_Post_InstanceMessage_OverSize_StreamCompressor_MatchesByteArrayCompressor(int streamCount, int valueCount)
+    {
+        var whole = SerializeStreamingData(new ByteArrayCompressor(), int.MaxValue, streamCount, valueCount);
+
+        // A third of the payload: four streams fit one per message, while each of two streams is split by its values.
+        var maxByteCount = Assert.Single(whole).Body.Length / 3;
+
+        var expected = SerializeStreamingData(new ByteArrayCompressor(), maxByteCount, streamCount, valueCount);
+        var actual = SerializeStreamingData(new StreamCompressor(), maxByteCount, streamCount, valueCount);
+
+        Assert.True(expected.Count > streamCount / 2);
+        Assert.All(actual, m => Assert.InRange(m.Body.Length, 1, maxByteCount));
+        Assert.Equal(expected.Select(m => m.ItemCount), actual.Select(m => m.ItemCount));
+        Assert.Equal(expected.Select(m => m.Body), actual.Select(m => m.Body));
+    }
+
     [Theory]
     [InlineData(false, null)]
     [InlineData(false, PartitionKey.Key5)]
@@ -1542,5 +1597,65 @@ public class SerializationBlock_Tests
             _receivedResourceCounts.StreamValues + m.ResourceCounts.StreamValues,
             _receivedResourceCounts.Entities + m.ResourceCounts.Entities,
             _receivedResourceCounts.Events + m.ResourceCounts.Events);
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Disposed by SerializationBlock handler")]
+    private static List<(byte[] Body, int ItemCount)> SerializeStreamingData(ICompressor compressor, int maxByteCount, int streamCount, int valueCount)
+    {
+        var streams = ArrayPool<StreamingDataInstance>.Shared.Rent(streamCount);
+        for (var i = 0; i < streamCount; i++)
+        {
+            streams[i] = new StreamingDataInstance { Id = $"s{i}", Values = Enumerable.Range(0, valueCount).Select(v => (object)new { V = v, S = i }).ToList() };
+        }
+
+        var bodies = new ConcurrentQueue<(byte[] Body, int ItemCount)>();
+        using (var block = new SerializationBlock(null, null, maxByteCount, new TestLogger(), -1, new OmfJsonSerializer(), compressor,
+            m => bodies.Enqueue((m.MessageBody, m.ItemCount)), CancellationToken.None, OmfVersion.Omf20))
+        {
+            block.Post(new InstanceMessage(streams, null, null, null, streamCount, streamCount * valueCount, 0, 0, 0, MessageAction.Default, true));
+            Assert.True(SpinWait.SpinUntil(() => bodies.Sum(b => b.ItemCount) == streamCount * valueCount, WaitTime));
+        }
+
+        return [.. bodies];
+    }
+
+    // Compresses only from a byte array, so the block cannot stream into it.
+    private sealed class ByteArrayCompressor : ICompressor
+    {
+        public string Compression => "gzip";
+
+        public byte[] Compress(byte[] data)
+        {
+            using var destination = new MemoryStream();
+            using (var compression = new GZipStream(destination, CompressionLevel.Optimal, leaveOpen: true))
+            {
+                compression.Write(data);
+            }
+
+            return destination.ToArray();
+        }
+
+        public Task<byte[]> CompressAsync(byte[] data) => throw new NotSupportedException();
+
+        public byte[] Decompress(byte[] bytes) => throw new NotSupportedException();
+
+        public Task<byte[]> DecompressAsync(byte[] bytes) => throw new NotSupportedException();
+    }
+
+    private sealed class StreamCompressor : IStreamCompressor
+    {
+        private readonly ByteArrayCompressor _bytes = new();
+
+        public string Compression => _bytes.Compression;
+
+        public byte[] Compress(byte[] data) => _bytes.Compress(data);
+
+        public Stream CreateCompressionStream(Stream destination) => new GZipStream(destination, CompressionLevel.Optimal, leaveOpen: true);
+
+        public Task<byte[]> CompressAsync(byte[] data) => throw new NotSupportedException();
+
+        public byte[] Decompress(byte[] bytes) => throw new NotSupportedException();
+
+        public Task<byte[]> DecompressAsync(byte[] bytes) => throw new NotSupportedException();
     }
 }

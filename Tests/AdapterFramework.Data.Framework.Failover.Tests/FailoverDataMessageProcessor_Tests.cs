@@ -78,6 +78,29 @@ public class FailoverDataMessageProcessor_Tests : IDisposable
     }
 
     [Fact]
+    public void FailoverDataMessageProcessor_HotMode_ProcessOmfMessage_WakesIdleConsumer()
+    {
+        var endpoint = GetMockOmfDataEndpointManager();
+        using var processor = new FailoverDataMessageProcessor(new Mock<ILogger>().Object,
+            GetMockConfigurationProvider("WakesIdleConsumer").Object, endpoint.Object)
+        {
+            IdleWaitTimeout = TimeSpan.FromMinutes(1),
+        };
+        processor.Initialize();
+        processor.UpdateMode(FailoverMode.Hot);
+        processor.UpdateState(FailoverRole.Primary, default);
+
+        // Let the consumer find the buffer empty and start waiting with the long timeout.
+        Thread.Sleep(500);
+
+        processor.ProcessOmfMessage(new AdapterFramework.Data.Framework.Messages.SerializedOmfMessage(
+            MessageType.Data, System.Text.Encoding.UTF8.GetBytes("[]"), MessageAction.Create, 1, OmfVersion.Omf12));
+
+        Assert.True(SpinWait.SpinUntil(() => _sentMessages.Count == 1, 5000));
+        processor.UpdateMode(FailoverMode.NotConfigured);
+    }
+
+    [Fact]
     public void FailoverDataMessageProcessor_Initialize_Test()
     {
         var mockLogger = new Mock<ILogger>();

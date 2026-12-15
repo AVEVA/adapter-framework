@@ -22,7 +22,7 @@ using AdapterFramework.Data.Framework.Extensions;
 namespace AdapterFramework.Data.Framework.Compression;
 
 /// <inheritdoc />
-public class GZipCompressor : ICompressor
+public class GZipCompressor : IStreamCompressor
 {
     private const int ReadBufferSize = 4096;
 
@@ -40,16 +40,16 @@ public class GZipCompressor : ICompressor
 
         using var stream = new MemoryStream();
 
-        using (var zipStream = new GZipStream(stream, CompressionMode.Compress, true))
+        using (var zipStream = CreateCompressionStream(stream))
         {
             zipStream.Write(data, 0, data.Length);
         }
 
-        var buffer = stream.GetBuffer();
-        var result = new byte[stream.Length];
-        Buffer.BlockCopy(buffer, 0, result, 0, (int)stream.Length);
-        return result;
+        return stream.ToArray();
     }
+
+    /// <inheritdoc />
+    public Stream CreateCompressionStream(Stream destination) => new GZipStream(destination, CompressionMode.Compress, leaveOpen: true);
 
     /// <summary>
     /// Apply compression to supplied data asynchronously.

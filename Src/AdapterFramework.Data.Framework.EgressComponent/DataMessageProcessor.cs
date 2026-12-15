@@ -54,7 +54,9 @@ public class DataMessageProcessor : IMessageProcessor, IScopedMessageProcessor, 
     private const int MaxMessageSizeBytes = 192 * 1024;
     private const int MaxMessageSizeBytesOmf13 = 512 * 1024;
     private const int MaxDataBatchCount = 50_000;
-    private const int MaxDataBatchCountOmf13 = 120_000;
+
+    // Only the starting OMF 2.0 batch size; the batch optimizer adjusts it to the message size limit. Starting low is cheap.
+    private const int MaxDataBatchCountOmf13 = 65_000;
     private const int MaxStreamsBatchCount = 60_000;
     private const int MaxTypesBatchCount = 5_000;
 

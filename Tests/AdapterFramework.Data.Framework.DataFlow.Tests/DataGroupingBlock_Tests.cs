@@ -15,8 +15,10 @@
 #pragma warning disable CS0618 // Deliberately covers the obsolete Action<Message> constructor overload.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Tasks.Dataflow;
 using Microsoft.Extensions.Logging;
 using Moq;
 using AdapterFramework.Data.DataModel;
@@ -31,8 +33,6 @@ namespace AdapterFramework.Data.Framework.DataFlow.Tests;
 public class DataGroupingBlock_Tests
 {
     private const int WaitTime = 1500;
-    private const string CurrentCountFieldName = "_currentCount";
-    private const string BatchCountFieldName = "_maxBatchCount";
     private const MessageAction DeleteMessageAction = MessageAction.Delete;
     private readonly DataMessage _dataMessage = new("Hello World", Classification.Dynamic, new Dictionary<string, string>(), DeleteMessageAction);
     private bool _flushDataCalled;
@@ -91,7 +91,7 @@ public class DataGroupingBlock_Tests
 
         await Task.Delay(WaitTime);
 
-        var groupedValuesCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        var groupedValuesCount = Batch(dataGroupingBlock).Count;
 
         Assert.Equal(count, groupedValuesCount);
         Assert.False(_flushStreamsCalled);
@@ -116,7 +116,7 @@ public class DataGroupingBlock_Tests
 
         await Task.Delay(WaitTime);
 
-        var groupedValuesCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        var groupedValuesCount = Batch(dataGroupingBlock).Count;
 
         Assert.Equal(count, groupedValuesCount);
         Assert.False(_flushStreamsCalled);
@@ -141,7 +141,7 @@ public class DataGroupingBlock_Tests
 
         await Task.Delay(WaitTime);
 
-        var groupedValuesCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        var groupedValuesCount = Batch(dataGroupingBlock).Count;
 
         Assert.Equal(0, groupedValuesCount);
         Assert.True(_flushStreamsCalled);
@@ -166,7 +166,7 @@ public class DataGroupingBlock_Tests
 
         await Task.Delay(WaitTime);
 
-        var groupedValuesCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        var groupedValuesCount = Batch(dataGroupingBlock).Count;
 
         Assert.Equal(0, groupedValuesCount);
 
@@ -197,7 +197,7 @@ public class DataGroupingBlock_Tests
 
         await Task.Delay(WaitTime);
 
-        var groupedValuesCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        var groupedValuesCount = Batch(dataGroupingBlock).Count;
 
         Assert.Equal(1, groupedValuesCount);
 
@@ -229,7 +229,7 @@ public class DataGroupingBlock_Tests
 
         await Task.Delay(WaitTime);
 
-        var groupedValuesCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        var groupedValuesCount = Batch(dataGroupingBlock).Count;
 
         Assert.Equal(0, groupedValuesCount);
 
@@ -256,7 +256,7 @@ public class DataGroupingBlock_Tests
 
         await Task.Delay(WaitTime);
 
-        var groupedValuesCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        var groupedValuesCount = Batch(dataGroupingBlock).Count;
 
         Assert.Equal(0, groupedValuesCount);
 
@@ -285,7 +285,7 @@ public class DataGroupingBlock_Tests
         dataGroupingBlock.Post(new DataMessage(_dataMessage.Id, _dataMessage.Classification, _dataMessage.Instance, MessageAction.Update));
 
         await Task.Delay(200);
-        var groupedValuesCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        var groupedValuesCount = Batch(dataGroupingBlock).Count;
 
         Assert.Equal(1, groupedValuesCount);
 
@@ -309,11 +309,11 @@ public class DataGroupingBlock_Tests
         var maxFlushTime = 1000;
         var capacity = 1000;
         var desiredBatchCount = 40_000;
-        var testLogger = new TestLogger();
+        var testLogger = new TestLogger { CurrentLogLevel = LogLevel.Debug };
 
         using var dataGroupingBlock = new DataGroupingBlock(testLogger, capacity, DummyFlushDataAction, DummyFlushTypesStreamsAction, maxBatchCount, maxFlushTime, new CancellationToken());
 
-        var currentBatchCount = GetFieldValueFromObject(BatchCountFieldName, dataGroupingBlock);
+        var currentBatchCount = Batch(dataGroupingBlock).MaxBatchCount;
 
         Assert.Equal(maxBatchCount, currentBatchCount);
 
@@ -321,10 +321,56 @@ public class DataGroupingBlock_Tests
 
         await Task.Delay(WaitTime);
 
-        currentBatchCount = GetFieldValueFromObject(BatchCountFieldName, dataGroupingBlock);
+        currentBatchCount = Batch(dataGroupingBlock).MaxBatchCount;
 
         Assert.Equal(desiredBatchCount, currentBatchCount);
         Assert.Single(testLogger.GetLogMessages());
+    }
+
+    [Fact]
+    public void DataGroupingBlock_Post_StateMessage_AppliesBeforeItIsHandled_Test()
+    {
+        using var workerBlocked = new ManualResetEventSlim();
+        using var releaseWorker = new ManualResetEventSlim();
+
+        using var dataGroupingBlock = new DataGroupingBlock(new TestLogger(), DataflowBlockOptions.Unbounded,
+            _ =>
+            {
+                workerBlocked.Set();
+                releaseWorker.Wait(WaitTime);
+            },
+            DummyFlushTypesStreamsAction, 1, int.MaxValue, CancellationToken.None);
+
+        dataGroupingBlock.Post(_dataMessage);
+        Assert.True(workerBlocked.Wait(WaitTime));
+
+        dataGroupingBlock.Post(new StateMessage(40_000));
+
+        Assert.Equal(40_000, Batch(dataGroupingBlock).MaxBatchCount);
+        releaseWorker.Set();
+    }
+
+    [Fact]
+    public void DataGroupingBlock_Post_PartitionedData_BatchSizeLimitsEachPartition_Test()
+    {
+        const int MaxBatchCount = 10;
+        var flushed = new List<GroupedDataMessage>();
+
+        using var dataGroupingBlock = new DataGroupingBlock(new TestLogger(), DataflowBlockOptions.Unbounded,
+            m => flushed.Add((GroupedDataMessage)m), DummyFlushTypesStreamsAction, MaxBatchCount, int.MaxValue, CancellationToken.None);
+
+        PartitionKey[] keys = [PartitionKey.Key1, PartitionKey.Key2, PartitionKey.Key3, PartitionKey.Key4];
+        for (var i = 0; i < 40; i++)
+        {
+            dataGroupingBlock.Post(new DataMessage($"s{i}", Classification.Dynamic, i, MessageAction.Default, keys[i % keys.Length]));
+        }
+
+        // Key1 fills first, on the 37th value, and flushes every partition.
+        Assert.True(SpinWait.SpinUntil(() => flushed.Count == 1, WaitTime));
+        var partitionCounts = flushed[0].DynamicGroupingsWithPartitionKey.ToDictionary(p => p.Key, p => p.Value.Values.Sum(v => v.Count));
+        Assert.Equal(37, flushed[0].Count);
+        Assert.Equal(10, partitionCounts[PartitionKey.Key1]);
+        Assert.All(keys.Skip(1), key => Assert.Equal(9, partitionCounts[key]));
     }
 
     [Fact]
@@ -346,7 +392,7 @@ public class DataGroupingBlock_Tests
         Assert.False(_flushDataCalled);
         Assert.False(_flushStreamsCalled);
 
-        var groupedValuesCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        var groupedValuesCount = Batch(dataGroupingBlock).Count;
 
         Assert.Equal(1, groupedValuesCount);
 
@@ -357,7 +403,7 @@ public class DataGroupingBlock_Tests
         Assert.True(_flushStreamsCalled);
         Assert.True(_flushStreamsCalled);
 
-        groupedValuesCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        groupedValuesCount = Batch(dataGroupingBlock).Count;
 
         Assert.Equal(0, groupedValuesCount);
     }
@@ -389,7 +435,7 @@ public class DataGroupingBlock_Tests
         Assert.False(_flushDataCalled);
         Assert.False(_flushStreamsCalled);
 
-        var currentCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        var currentCount = Batch(dataGroupingBlock).Count;
         var staticDataBatch = GetFieldValueFromObject(extendedStaticDataBatchFieldName, dataGroupingBlock) as List<StaticDataMessage>;
         var currentBatch = GetFieldValueFromObject(currentDataBatchFieldName, dataGroupingBlock) as Dictionary<string, (Classification, List<object>)>;
 
@@ -407,7 +453,7 @@ public class DataGroupingBlock_Tests
         Assert.True(_flushStreamsCalled);
         Assert.Equal(DeleteMessageAction, _flushMessageAction);
 
-        currentCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        currentCount = Batch(dataGroupingBlock).Count;
 
         Assert.Equal(0, currentCount);
     }
@@ -446,7 +492,7 @@ public class DataGroupingBlock_Tests
         Assert.False(_flushDataCalled);
         Assert.False(_flushStreamsCalled);
 
-        var currentCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        var currentCount = Batch(dataGroupingBlock).Count;
         var staticDataBatch = GetFieldValueFromObject(extendedStaticDataBatchFieldName, dataGroupingBlock) as List<StaticDataMessage>;
         var currentBatch = GetFieldValueFromObject(currentBatchFieldName, dataGroupingBlock) as Dictionary<string, (Classification, List<object>)>;
 
@@ -477,10 +523,12 @@ public class DataGroupingBlock_Tests
         Assert.True(_flushStreamsCalled);
         Assert.Equal(DeleteMessageAction, _flushMessageAction);
 
-        currentCount = GetFieldValueFromObject(CurrentCountFieldName, dataGroupingBlock);
+        currentCount = Batch(dataGroupingBlock).Count;
 
         Assert.Equal(0, currentCount);
     }
+
+    private static BatchCounter Batch(DataGroupingBlock block) => (BatchCounter)GetFieldValueFromObject("_batch", block);
 
     private void DummyFlushDataAction(Message m)
     {
