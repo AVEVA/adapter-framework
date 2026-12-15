@@ -40,7 +40,7 @@ public class HttpsServerCertificateLoader_Tests
         Assert.False(result.IsSuccess);
         Assert.Contains("Unknown server certificate selection mode", result.FailureCheck, StringComparison.Ordinal);
     }
-
+   
     [Fact]
     public void TryLoad_StoreThumbprint_WhenNotFound_ReturnsCertificateNotFound()
     {
@@ -56,7 +56,14 @@ public class HttpsServerCertificateLoader_Tests
         var result = HttpsServerCertificateLoader.TryLoad(configuration, CertificateFactory.HostNames("loader", "loader.example.com"), NullLogger.Instance);
 
         Assert.False(result.IsSuccess);
-        Assert.Equal("CertificateNotFound", result.FailureCheck);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal("CertificateNotFound", result.FailureCheck);
+        }
+        else
+        {
+            Assert.Contains("PlatformNotSupportedException", result.FailureCheck, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
