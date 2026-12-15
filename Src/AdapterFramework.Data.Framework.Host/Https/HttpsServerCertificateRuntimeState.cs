@@ -32,8 +32,6 @@ namespace AdapterFramework.Data.Framework.Host.Https;
 internal sealed class HttpsServerCertificateRuntimeState : IDisposable
 {
     private const int CertificateReloadDebounceMilliseconds = 5000;
-    private const int HttpsCertificateUnavailableEventId = 5273743;
-    private const string HttpsCertificateUnavailableEventName = "HttpsCertificateUnavailable";
     private static readonly TimeSpan ConfiguredCertificateRetryInterval = TimeSpan.FromHours(24);
     private static readonly TimeSpan CertificateRetirementGracePeriod = TimeSpan.FromMinutes(5);
     private static readonly int[] ExpirationWarningThresholdDays = [30, 14, 7, 1];
@@ -413,7 +411,6 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         if (!_isUnavailable)
         {
             _systemLogger.LogCritical(
-                new EventId(HttpsCertificateUnavailableEventId, HttpsCertificateUnavailableEventName),
                 "HttpsCertificateUnavailable: No valid HTTPS certificate is available for selector {CertificateSelector}. Failing check: {FailingCheck}. The listener is fail-closed. Restarting now will exit with code 1; repair the certificate selector first. For Store mode, update the configured thumbprint with your deployment's certificate thumbprint update script.",
                 selector,
                 failureCheck);

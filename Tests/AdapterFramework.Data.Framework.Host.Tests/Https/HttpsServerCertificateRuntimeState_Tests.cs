@@ -179,8 +179,7 @@ public class HttpsServerCertificateRuntimeState_Tests
         runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
 
         Assert.Null(runtimeState.GetActiveCertificate());
-        var criticalEvent = Assert.Single(logger.Entries.Where(entry => entry.EventId.Name == "HttpsCertificateUnavailable"));
-        Assert.Equal(5273743, criticalEvent.EventId.Id);
+        var criticalEvent = Assert.Single(logger.Entries.Where(entry => entry.Level == LogLevel.Critical));
         Assert.StartsWith("HttpsCertificateUnavailable:", criticalEvent.Message, StringComparison.Ordinal);
         Assert.True(criticalEvent.Message.Contains("NotTimeValid", StringComparison.Ordinal), criticalEvent.Message);
     }
@@ -340,9 +339,7 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         Assert.Throws<HostInitializationException>(() => runtimeState.Start());
         Assert.Contains(logger.Entries, entry =>
-            entry.EventId.Name == "HttpsCertificateUnavailable"
-            && entry.EventId.Id == 5273743
-            && entry.Level == LogLevel.Critical
+            entry.Level == LogLevel.Critical
             && entry.Message.StartsWith("HttpsCertificateUnavailable:", StringComparison.Ordinal));
     }
 
@@ -377,7 +374,9 @@ public class HttpsServerCertificateRuntimeState_Tests
         runtimeState.RefreshNow("Startup");
 
         Assert.Null(runtimeState.GetActiveCertificate());
-        Assert.Contains(logger.Entries, entry => entry.EventId.Name == "HttpsCertificateUnavailable");
+        Assert.Contains(logger.Entries, entry =>
+            entry.Level == LogLevel.Critical
+            && entry.Message.StartsWith("HttpsCertificateUnavailable:", StringComparison.Ordinal));
     }
 
     [Fact]
