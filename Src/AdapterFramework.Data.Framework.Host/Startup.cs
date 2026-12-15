@@ -176,6 +176,7 @@ public class Startup
             options.JsonSerializerOptions.Converters.Add(new StringToTimeSpanConverter());
             options.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
         });
+        mvcBuilder.AddMvcOptions(options => options.Filters.Add(new RequestAuditMiddleware.RouteCaptureFilter()));
 
         var componentRegistrationDependencies = new Dictionary<Type, object>()
         {
@@ -220,6 +221,7 @@ public class Startup
     {
         ThrowHelper.ThrowIfArgumentNull(app, nameof(app));
 
+        app.UseMiddleware<RequestAuditMiddleware>();
         app.UseAllowRequestsMiddleware();
         app.UseRequestMetricsMiddleware();
         app.UseContentSecurityPolicyMiddleware();

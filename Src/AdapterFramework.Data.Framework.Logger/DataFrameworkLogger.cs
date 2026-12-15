@@ -30,6 +30,11 @@ namespace AdapterFramework.Data.Framework.Logger;
 
 public class DataFrameworkLogger : IInstrumentedLogger, IDisposable, ILoggerConfigurator
 {
+    /// <summary>
+    /// Identifies a request audit event whose template and fields are passed through to Serilog.
+    /// </summary>
+    public const string RequestAuditEventName = "RequestAudit";
+
     #region Private Constants
 
     private const string DefaultFileExtension = "-.txt";
@@ -117,6 +122,21 @@ public class DataFrameworkLogger : IInstrumentedLogger, IDisposable, ILoggerConf
         if (exception != null)
         {
             WriteException(state?.ToString(), exception, logLevel);
+            return;
+        }
+
+        if (eventId.Name == RequestAuditEventName &&
+            logLevel is LogLevel.Information or LogLevel.Warning &&
+            state is IReadOnlyList<KeyValuePair<string, object>> { Count: > 0 } properties &&
+            properties[^1] is { Key: "{OriginalFormat}", Value: string template })
+        {
+            var values = new object[properties.Count - 1];
+            for (var i = 0; i < values.Length; i++)
+            {
+                values[i] = properties[i].Value;
+            }
+
+            _logger?.Write((LogEventLevel)logLevel, template, values);
             return;
         }
 
