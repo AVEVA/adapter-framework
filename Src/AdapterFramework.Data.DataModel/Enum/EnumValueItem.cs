@@ -13,7 +13,6 @@
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 using System.Text.Json.Serialization;
-using AdapterFramework.Data.DataModel.Converters;
 
 namespace AdapterFramework.Data.DataModel.Enum;
 
@@ -44,7 +43,6 @@ public class EnumValueItem
     /// <summary>Gets or sets the Name of the enum field.</summary>
     [JsonPropertyOrder(0)]
     [JsonPropertyName(Tokens.Name)]
-    [JsonConverter(typeof(RequiredPropertyConverter<string>))]
     public string Name { get; set; }
 
     /// <summary>Gets or sets the Value of the enum field.</summary>

@@ -14,7 +14,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
-using AdapterFramework.Data.DataModel.Converters;
 
 namespace AdapterFramework.Data.DataModel;
 
@@ -48,13 +47,11 @@ public class DataStream
     /// <summary>Gets or sets unique identifier of the Container.</summary>
     [JsonPropertyOrder(0)]
     [JsonPropertyName(Tokens.Id)]
-    [JsonConverter(typeof(RequiredPropertyConverter<string>))]
     public string Id { get; set; }
 
     /// <summary>Gets or sets ID of the Type used by the Container.</summary>
     [JsonPropertyOrder(1)]
     [JsonPropertyName(Tokens.TypeId)]
-    [JsonConverter(typeof(RequiredPropertyConverter<string>))]
     public string TypeId { get; set; }
 
     /// <summary>Gets or sets optional version of the Type used by the Container. If omitted, version 1.0.0.0 is used.</summary>

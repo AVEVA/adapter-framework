@@ -16,7 +16,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
-using AdapterFramework.Data.DataModel.Converters;
 using AdapterFramework.Data.DataModel.Extensions;
 using AdapterFramework.Data.Framework.Extensions;
 
@@ -122,7 +121,6 @@ public class DynamicDataType : DataType
     /// <inheritdoc/>
     [JsonPropertyOrder(2)]
     [JsonPropertyName(Tokens.Classification)]
-    [JsonConverter(typeof(RequiredPropertyConverter<string>))]
     public override string Classification => _omfVersion switch
     {
         OmfVersion.Omf12 => Tokens.Dynamic,

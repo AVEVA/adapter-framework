@@ -14,7 +14,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
-using AdapterFramework.Data.DataModel.Converters;
 
 namespace AdapterFramework.Data.DataModel;
 
@@ -26,7 +25,6 @@ public class StaticStreamData : StreamData
     /// <inheritdoc/>
     [JsonPropertyOrder(0)]
     [JsonPropertyName(Tokens.TypeId)]
-    [JsonConverter(typeof(RequiredPropertyConverter<string>))]
     public override string Id { get; set; }
 
     [JsonPropertyOrder(1)]

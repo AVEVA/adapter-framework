@@ -14,7 +14,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
-using AdapterFramework.Data.DataModel.Converters;
 using AdapterFramework.Data.DataModel.Enum;
 
 namespace AdapterFramework.Data.DataModel;
@@ -36,7 +35,6 @@ public abstract class DataType
     /// <summary>Gets or sets unique identifier of the OMF Type.</summary>
     [JsonPropertyOrder(0)]
     [JsonPropertyName(Tokens.Id)]
-    [JsonConverter(typeof(RequiredPropertyConverter<string>))]
     public string Id { get; set; }
 
     /// <summary>Gets or sets optional version of the Type. If omitted version 1.0.0.0 is assumed.</summary>
@@ -54,7 +52,6 @@ public abstract class DataType
     /// <value>Must be an object.</value>
     [JsonPropertyOrder(3)]
     [JsonPropertyName(Tokens.Type)]
-    [JsonConverter(typeof(RequiredPropertyConverter<string>))]
     public string Type { get; set; }
 
     /// <summary>Gets or sets optional base type ID for the Type.</summary>
@@ -97,7 +94,6 @@ public abstract class DataType
     /// <summary>Gets or sets key-value pairs defining the properties of the Type.</summary>
     [JsonPropertyOrder(11)]
     [JsonPropertyName(Tokens.Properties)]
-    [JsonConverter(typeof(RequiredPropertyConverter<IDictionary<string, PropertyDefinition>>))]
     public IDictionary<string, PropertyDefinition> Properties { get; set; }
 
     [JsonIgnore]

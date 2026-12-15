@@ -14,7 +14,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Text.Json.Serialization;
-using AdapterFramework.Data.DataModel.Converters;
 
 namespace AdapterFramework.Data.DataModel;
 
@@ -37,7 +36,6 @@ public class StaticDataType : DataType
     /// <inheritdoc/>
     [JsonPropertyOrder(2)]
     [JsonPropertyName(Tokens.Classification)]
-    [JsonConverter(typeof(RequiredPropertyConverter<string>))]
     public override string Classification => _omfVersion switch
     {
         OmfVersion.Omf12 => Tokens.Static,

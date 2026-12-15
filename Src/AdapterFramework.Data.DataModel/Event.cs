@@ -15,7 +15,6 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
-using AdapterFramework.Data.DataModel.Converters;
 
 namespace AdapterFramework.Data.DataModel;
 
@@ -24,12 +23,10 @@ public class Event
     /// <inheritdoc/>
     [JsonPropertyOrder(0)]
     [JsonPropertyName(Tokens.TypeId)]
-    [JsonConverter(typeof(RequiredPropertyConverter<string>))]
     public string TypeId { get; set; }
 
     [JsonPropertyOrder(1)]
     [JsonPropertyName(Tokens.Id)]
-    [JsonConverter(typeof(RequiredPropertyConverter<string>))]
     public string Id { get; set; }
 
     [JsonPropertyOrder(2)]
@@ -69,7 +66,6 @@ public class Event
     /// <summary>Gets or sets value associated with the event instance.</summary>
     [JsonPropertyOrder(10)]
     [JsonPropertyName(Tokens.Value)]
-    [JsonConverter(typeof(RequiredPropertyConverter<object>))]
     public object Value { get; set; }
 
     /// <summary>Gets or sets optional key-value pairs associated with the event instance.</summary>

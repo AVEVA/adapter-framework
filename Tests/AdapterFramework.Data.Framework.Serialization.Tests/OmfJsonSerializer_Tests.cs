@@ -310,6 +310,30 @@ public class OmfJsonSerializer_Tests
     }
 
     [Fact]
+    public void OmfJsonSerializer_Serialize_StreamData_UsesRuntimeTypeOfEachElement_Test()
+    {
+        var jsonSerializer = new OmfJsonSerializer();
+        var wrapper = new InstanceMessageWrapper
+        {
+            StreamingData = new StreamData[]
+            {
+                new StreamingDataInstance { Id = "s1", Values = new List<object> { 1, 2.5 } },
+                new DynamicStreamData { Id = "d1", Values = new List<object> { 3 } },
+                new StaticStreamData { Id = "t1", InstanceId = "i1", Name = "n", Values = new List<object> { 4 } },
+                new StreamingDataInstance { Id = null, Values = new List<object> { 5 } },
+                new StreamingDataInstance { Id = "s2", Values = null },
+            },
+        };
+
+        var json = Encoding.UTF8.GetString(jsonSerializer.Serialize(wrapper));
+
+        // Each element is written with its own ID name, and a null ID or values property is omitted rather than rejected.
+        Assert.Equal(
+            "{\"streamingdata\":[{\"id\":\"s1\",\"values\":[1,2.5]},{\"containerid\":\"d1\",\"values\":[3]},{\"typeid\":\"t1\",\"id\":\"i1\",\"name\":\"n\",\"values\":[4]},{\"values\":[5]},{\"id\":\"s2\"}]}",
+            json);
+    }
+
+    [Fact]
     public void OmfJsonSerializer_Serialize_Asset_To_Asset_Link_Test()
     {
         var jsonSerializer = new OmfJsonSerializer();

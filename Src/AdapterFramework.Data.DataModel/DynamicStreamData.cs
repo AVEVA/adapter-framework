@@ -13,7 +13,6 @@
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 using System.Text.Json.Serialization;
-using AdapterFramework.Data.DataModel.Converters;
 
 namespace AdapterFramework.Data.DataModel;
 
@@ -25,6 +24,5 @@ public class DynamicStreamData : StreamData
     /// <inheritdoc/>
     [JsonPropertyOrder(0)]
     [JsonPropertyName(Tokens.ContainerId)]
-    [JsonConverter(typeof(RequiredPropertyConverter<string>))]
     public override string Id { get; set; }
 }
