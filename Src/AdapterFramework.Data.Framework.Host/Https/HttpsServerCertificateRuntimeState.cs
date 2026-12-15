@@ -668,8 +668,8 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             }
 
             DisposeCertificateWatchers();
-            QueueCertificateRefresh("HttpsServerCertificateWatcherError");
         }
+        QueueCertificateRefresh("HttpsServerCertificateWatcherError");
     }
 
     private sealed record CertificateConfigurationSnapshot(
