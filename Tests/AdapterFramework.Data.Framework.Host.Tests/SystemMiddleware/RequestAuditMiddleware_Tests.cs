@@ -64,6 +64,9 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
         Assert.Contains("[Information]", record, StringComparison.Ordinal);
         Assert.Contains($"Method={method}", record, StringComparison.Ordinal);
         Assert.Contains("StatusCode=204 Outcome=Succeeded", record, StringComparison.Ordinal);
+        Assert.DoesNotContain(" Facet=", record, StringComparison.Ordinal);
+        Assert.DoesNotContain(" Function=", record, StringComparison.Ordinal);
+        Assert.DoesNotContain(" Operation=", record, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -79,9 +82,62 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
             HttpStatusCode.NoContent);
 
         Assert.Contains("[Information]", record, StringComparison.Ordinal);
-        Assert.Contains("Subject=anonymous SubjectSid= Mechanism= RemoteIp=127.0.0.1 Method=POST", record, StringComparison.Ordinal);
+        Assert.Contains("Subject=anonymous SubjectSid=(null) Mechanism=(null) RemoteIp=127.0.0.1 Method=POST", record, StringComparison.Ordinal);
         Assert.Contains("RouteTemplate=api/v1/Administration/{componentId}/{function} ComponentId=adapter01", record, StringComparison.Ordinal);
+        Assert.Contains(" Function=test", record, StringComparison.Ordinal);
         Assert.Matches("DurationMs=\\d+(\\.\\d+)? TraceId=[^ ]+", record);
+    }
+
+    [Theory]
+    [InlineData(false, "/api/v1/Configuration/adapter01/Log%0D%0Aging/id-canary", " Facet=Logging")]
+    [InlineData(true, "/api/v1/Configuration/adapter01/Log%0D%0Aging/id-canary", " Facet=Logging")]
+    [InlineData(false, "/api/v1/Management/Secrets/id-canary", " Facet=Secrets")]
+    [InlineData(true, "/api/v1/Management/Secrets/id-canary", " Facet=Secrets")]
+    [InlineData(false, "/api/v1/Administration/adapter01/re%0D%0Aset", " Function=reset")]
+    [InlineData(true, "/api/v1/Administration/adapter01/re%0D%0Aset", " Function=reset")]
+    [InlineData(false, "/api/v1/Configuration/adapter01/dataSelection/se%0D%0Alect", " Operation=select")]
+    [InlineData(true, "/api/v1/Configuration/adapter01/dataSelection/se%0D%0Alect", " Operation=select")]
+    public async Task InvokeAsync_DeniedRoute_RecordsAllowedSanitizedRouteValues(
+        bool useEndpointRouting,
+        string path,
+        string expectedField)
+    {
+        await using var host = await RequestAuditTestHost.StartAsync(
+            LogLevel.Debug,
+            useEndpointRouting,
+            denyAuditRoute: true);
+
+        var method = path.Contains("/Administration/", StringComparison.Ordinal) ||
+                     path.Contains("/dataSelection/", StringComparison.Ordinal)
+            ? HttpMethod.Post
+            : HttpMethod.Put;
+        var record = await SendAndGetAuditRecordAsync(host, method, path, HttpStatusCode.Forbidden);
+
+        Assert.Contains(expectedField, record, StringComparison.Ordinal);
+        Assert.DoesNotContain("id-canary", record, StringComparison.Ordinal);
+        Assert.DoesNotContain('\r', record);
+        Assert.DoesNotContain('\n', record);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_FacetRoute_WritesAllowedFieldsToSystemLog()
+    {
+        await using var host = await RequestAuditTestHost.StartAsync(
+            LogLevel.Debug,
+            useEndpointRouting: false,
+            useFileLogger: true,
+            denyAuditRoute: true);
+        var traceId = await host.SendAsync(
+            HttpMethod.Put,
+            "/api/v1/Configuration/adapter01/Logging/id-canary",
+            HttpStatusCode.Forbidden);
+        await host.StopAsync();
+
+        var record = await host.GetAuditRecordAsync(traceId);
+        Assert.Contains("Facet=\"Logging\"", record, StringComparison.Ordinal);
+        Assert.DoesNotContain("id-canary", record, StringComparison.Ordinal);
+        Assert.DoesNotContain("Function=", record, StringComparison.Ordinal);
+        Assert.DoesNotContain("Operation=", record, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -120,7 +176,7 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
         await using var host = await RequestAuditTestHost.StartAsync(
             LogLevel.Debug,
             useEndpointRouting: false,
-            denyComponentRoute: true);
+            denyAuditRoute: true);
 
         var record = await SendAndGetAuditRecordAsync(
             host,
@@ -168,7 +224,7 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
             "/responses/not-found",
             HttpStatusCode.NotFound);
 
-        Assert.Contains("RouteTemplate= ComponentId= StatusCode=404 Outcome=Failed", record, StringComparison.Ordinal);
+        Assert.Contains("RouteTemplate=(null) ComponentId=(null) StatusCode=404 Outcome=Failed", record, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -255,7 +311,7 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
             "/authentication/unrecognized",
             HttpStatusCode.NoContent);
 
-        Assert.Contains("Subject=unknown SubjectSid= Mechanism=", record, StringComparison.Ordinal);
+        Assert.Contains("Subject=unknown SubjectSid=(null) Mechanism=(null)", record, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -269,7 +325,7 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
         var record = await _fixture.DebugHost.GetAuditRecordAsync(traceId);
         var messages = await _fixture.DebugHost.ReadLogLinesAsync();
 
-        Assert.Contains("Subject=unknown SubjectSid= Mechanism=", record, StringComparison.Ordinal);
+        Assert.Contains("Subject=unknown SubjectSid=(null) Mechanism=(null)", record, StringComparison.Ordinal);
         Assert.Contains(messages, message =>
             message.Contains("[Warning]", StringComparison.Ordinal) &&
             message.Contains($"trace {traceId}", StringComparison.Ordinal));
@@ -351,7 +407,7 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
         LogLevel minimumLevel,
         bool useEndpointRouting,
         bool useFileLogger = false,
-        bool denyComponentRoute = false)
+        bool denyAuditRoute = false)
     {
         var logDirectory = Directory.CreateTempSubdirectory();
         var capturingLogger = useFileLogger ? null : new CapturingAuditLogger(minimumLevel);
@@ -378,10 +434,11 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
                 if (!useEndpointRouting)
                 {
                     options.Filters.Add(new RequestAuditMiddleware.RouteCaptureFilter());
-                    if (denyComponentRoute)
-                    {
-                        options.Filters.Add(new DenyComponentAuthorizationFilter());
-                    }
+                }
+
+                if (denyAuditRoute)
+                {
+                    options.Filters.Add(new DenyAuditRouteAuthorizationFilter());
                 }
             }).AddApplicationPart(typeof(SystemAdministrationController).Assembly);
 
@@ -583,11 +640,11 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
         }
     }
 
-    private sealed class DenyComponentAuthorizationFilter : IAuthorizationFilter
+    private sealed class DenyAuditRouteAuthorizationFilter : IAuthorizationFilter
     {
         public void OnAuthorization(AuthorizationFilterContext context)
         {
-            if (context.RouteData.Values.ContainsKey("componentId"))
+            if (context.RouteData.Values.ContainsKey("componentId") || context.RouteData.Values.ContainsKey("facet"))
             {
                 context.Result = new StatusCodeResult(StatusCodes.Status403Forbidden);
             }

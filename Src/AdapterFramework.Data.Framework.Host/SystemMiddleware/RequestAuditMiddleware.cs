@@ -15,6 +15,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -37,6 +38,12 @@ namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
 internal sealed partial class RequestAuditMiddleware
 {
     private const string ComponentIdRouteKey = "componentId";
+    private static readonly (string Key, string Template)[] AdditionalRouteFields =
+    [
+        ("facet", " Facet={Facet}"),
+        ("function", " Function={Function}"),
+        ("operation", " Operation={Operation}"),
+    ];
     private const string AnonymousSubject = "anonymous";
     private const string UnknownSubject = "unknown";
     private readonly RequestDelegate _next;
@@ -102,12 +109,13 @@ internal sealed partial class RequestAuditMiddleware
 
             var endpoint = context.GetEndpoint() as RouteEndpoint;
             var routeTemplate = (endpoint?.RoutePattern.RawText ?? mvcRoute.Template)?.ReplaceLineEndings(string.Empty);
-            var componentId = endpoint == null ? mvcRoute.ComponentId : context.Request.RouteValues[ComponentIdRouteKey] as string;
+            var routeValues = endpoint == null ? mvcRoute.Values : context.Request.RouteValues;
+            var componentId = routeValues[ComponentIdRouteKey] as string;
             componentId = componentId?.ReplaceLineEndings(string.Empty);
             var durationMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
             LogAudit(_systemLogger, level, Sanitize(subject.Name), Sanitize(subject.Sid), Sanitize(subject.Mechanism),
-                remoteIp, method, routeTemplate, componentId, status, outcome, durationMs, traceId, Sanitize(reason));
+                remoteIp, method, routeTemplate, componentId, status, outcome, durationMs, traceId, Sanitize(reason), routeValues);
 
             return Task.CompletedTask;
         });
@@ -143,19 +151,38 @@ internal sealed partial class RequestAuditMiddleware
 
     private static string Sanitize(string value) => value?.ReplaceLineEndings(string.Empty);
 
-    [LoggerMessage(EventName = DataFrameworkLogger.RequestAuditEventName, SkipEnabledCheck = true,
-        Message = "RequestAudit Subject={Subject} SubjectSid={SubjectSid} Mechanism={Mechanism} RemoteIp={RemoteIp} " +
-                  "Method={Method} RouteTemplate={RouteTemplate} ComponentId={ComponentId} StatusCode={StatusCode} " +
-                  "Outcome={Outcome} DurationMs={DurationMs:0.###} TraceId={TraceId} Reason={Reason}")]
-    private static partial void LogAudit(ILogger logger, LogLevel level, string subject, string subjectSid,
+    [SuppressMessage("Usage", "CA2254:Template should be a static expression",
+        Justification = "The template is assembled only from constant audit field names.")]
+    private static void LogAudit(ILogger logger, LogLevel level, string subject, string subjectSid,
         string mechanism, string remoteIp, string method, string routeTemplate, string componentId,
-        int statusCode, string outcome, double durationMs, string traceId, string reason);
+        int statusCode, string outcome, double durationMs, string traceId, string reason, RouteValueDictionary routeValues)
+    {
+        var template = "RequestAudit Subject={Subject} SubjectSid={SubjectSid} Mechanism={Mechanism} RemoteIp={RemoteIp} " +
+                       "Method={Method} RouteTemplate={RouteTemplate} ComponentId={ComponentId} StatusCode={StatusCode} " +
+                       "Outcome={Outcome} DurationMs={DurationMs:0.###} TraceId={TraceId} Reason={Reason}";
+        var values = new List<object>
+        {
+            subject, subjectSid, mechanism, remoteIp, method, routeTemplate, componentId,
+            statusCode, outcome, durationMs, traceId, reason,
+        };
+
+        foreach (var (key, fieldTemplate) in AdditionalRouteFields)
+        {
+            if (routeValues[key] is string value)
+            {
+                template += fieldTemplate;
+                values.Add(Sanitize(value));
+            }
+        }
+
+        logger.Log(level, new EventId(0, DataFrameworkLogger.RequestAuditEventName), template, values.ToArray());
+    }
 
     [LoggerMessage(EventName = "RequestAuditSubjectResolverFailure", Level = LogLevel.Warning,
         Message = "Request audit subject resolver {ResolverType} failed for trace {TraceId}; continuing with other resolvers.")]
     private static partial void LogSubjectResolverFailure(ILogger logger, string resolverType, string traceId);
 
-    // Legacy MVC does not expose a RouteEndpoint. Capture only the matched template and component key.
+    // Legacy MVC does not expose a RouteEndpoint. Capture only the matched template and allowed route values.
     internal sealed class RouteCaptureFilter : IAuthorizationFilter, IOrderedFilter
     {
         /// <inheritdoc />
@@ -168,7 +195,14 @@ internal sealed partial class RequestAuditMiddleware
             if (route != null)
             {
                 route.Template = context.ActionDescriptor.AttributeRouteInfo?.Template;
-                route.ComponentId = context.RouteData.Values[ComponentIdRouteKey] as string;
+                route.Values[ComponentIdRouteKey] = context.RouteData.Values[ComponentIdRouteKey];
+                foreach (var (key, _) in AdditionalRouteFields)
+                {
+                    if (context.RouteData.Values.TryGetValue(key, out var value))
+                    {
+                        route.Values[key] = value;
+                    }
+                }
             }
         }
     }
@@ -177,6 +211,6 @@ internal sealed partial class RequestAuditMiddleware
     {
         public string Template { get; set; }
 
-        public string ComponentId { get; set; }
+        public RouteValueDictionary Values { get; } = new();
     }
 }
