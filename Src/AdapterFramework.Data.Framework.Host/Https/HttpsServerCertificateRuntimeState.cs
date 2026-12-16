@@ -293,7 +293,8 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
                     certificateConfiguration.SelectionMode);
             }
 
-            if (!string.Equals(previousThumbprint, activatedGeneration.Certificate.Leaf.Thumbprint, StringComparison.InvariantCultureIgnoreCase))
+            if (!string.Equals(previousThumbprint, activatedGeneration.Certificate.Leaf.Thumbprint, StringComparison.InvariantCultureIgnoreCase)
+                && previousThumbprint != null)
             {
                 _systemLogger.LogInformation(
                     "HTTPS certificate update applied for selection mode {SelectionMode}. Active certificate thumbprint is now {Thumbprint}.",
@@ -303,10 +304,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
 
             foreach (var warning in loadResult.Warnings)
             {
-                if (!IsStartupOrChangeReason(reason)
-                    && (string.Equals(warning, "Expired", StringComparison.InvariantCulture)
-                        || string.Equals(warning, "NotYetValid", StringComparison.InvariantCulture)
-                        || warning.Contains("not within its validity period", StringComparison.InvariantCultureIgnoreCase)))
+                if (!IsStartupOrChangeReason(reason))
                 {
                     continue;
                 }
@@ -317,7 +315,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
                     FormatSelector(certificateConfiguration),
                     activatedGeneration.Certificate.Leaf.Thumbprint,
                     activatedGeneration.Certificate.Leaf.NotAfter.ToUniversalTime(),
-                    warning);
+                    warning.TrimEnd('.'));
             }
 
             LogExpirationWarnings(activatedGeneration.Certificate.Leaf, _utcNowProvider());
@@ -342,7 +340,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             "HTTPS configured certificate is invalid. SelectionMode: {SelectionMode}. Selector: {CertificateSelector}. Failing check: {FailingCheck}.",
             certificateConfiguration.SelectionMode,
             FormatSelector(certificateConfiguration),
-            _lastFailureCheck);
+            _lastFailureCheck.TrimEnd('.'));
 
         return FailWithLastKnownGood(certificateConfiguration, _lastFailureCheck);
     }
@@ -358,7 +356,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
                 "Serving last-known-good HTTPS certificate {Thumbprint} because selector {CertificateSelector} failed: {FailingCheck}. Repair the selector before restarting; a restart with no usable configured certificate will fail closed. For Store mode, update the configured thumbprint with the certificate thumbprint update script.",
                 _lastKnownGoodGeneration.Certificate.Leaf.Thumbprint,
                 FormatSelector(configuration),
-                failureCheck);
+                failureCheck.TrimEnd('.'));
             LogExpirationWarnings(_lastKnownGoodGeneration.Certificate.Leaf, _utcNowProvider());
             return true;
         }
@@ -368,7 +366,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             _systemLogger.LogWarning(
                 "Last-known-good HTTPS certificate {Thumbprint} was rejected: {FailingCheck}.",
                 _lastKnownGoodGeneration?.Certificate.Leaf.Thumbprint,
-                lastKnownGoodFailure);
+                lastKnownGoodFailure.TrimEnd('.'));
         }
 
         var failureDetails = lastKnownGoodFailure is null
@@ -381,8 +379,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
     {
         failureCheck = null;
         if (_lastKnownGoodGeneration is null)
-        {
-            failureCheck = "NoLastKnownGoodCertificate";
+        {   
             return false;
         }
 
@@ -411,9 +408,9 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         if (!_isUnavailable)
         {
             _systemLogger.LogCritical(
-                "HttpsCertificateUnavailable: No valid HTTPS certificate is available for selector {CertificateSelector}. Failing check: {FailingCheck}. The listener is fail-closed. Restarting now will exit with code 1; repair the certificate selector first. For Store mode, update the configured thumbprint with your deployment's certificate thumbprint update script.",
+                "HttpsCertificateUnavailable: No valid HTTPS certificate is available. Selector: {CertificateSelector}. Failing check: {FailingCheck}. The listener is fail-closed. Repair the certificate selector first. For Store mode, update the configured thumbprint with your deployment's certificate thumbprint update script.",
                 selector,
-                failureCheck);
+                failureCheck.TrimEnd('.'));
             _isUnavailable = true;
         }
 

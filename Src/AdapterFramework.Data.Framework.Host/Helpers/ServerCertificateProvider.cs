@@ -80,7 +80,7 @@ internal static class ServerCertificateProvider
                     warnings = validationWarnings;
                     if (logWarnings && validationWarnings.Count > 0)
                     {
-                        logger.LogWarning("Server certificate is valid but has warnings: {Warnings}", string.Join(Environment.NewLine, validationWarnings));
+                        logger.LogWarning("Server certificate is valid but has warnings: {Warnings}", string.Join("; ", validationWarnings));
                     }
 
                     if (loadedFromStore
@@ -111,7 +111,7 @@ internal static class ServerCertificateProvider
                 }
                 else
                 {
-                    throw new InvalidOperationException($"The server certificate is invalid: {string.Join(Environment.NewLine, errors)}");
+                    throw new InvalidOperationException($"The server certificate is invalid: {string.Join("; ", errors)}");
                 }
             }
             else

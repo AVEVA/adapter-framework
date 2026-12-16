@@ -205,11 +205,20 @@ public static class SystemHost
                     {
                         listenOptions.UseHttps(new TlsHandshakeCallbackOptions
                         {
-                            OnConnection = static _ => new ValueTask<SslServerAuthenticationOptions>(
-                                new SslServerAuthenticationOptions
-                                {
-                                    ServerCertificateContext = _httpsServerCertificateRuntimeState?.GetActiveContext(),
-                                }),
+                            OnConnection = static _ =>
+                            {
+                                var context = _httpsServerCertificateRuntimeState?.GetActiveContext();
+                                if (context is null)
+                                {   
+                                    throw new InvalidOperationException("Server certificate context is null. No valid server certificate is available.");
+                                }
+                                
+                                return new ValueTask<SslServerAuthenticationOptions>(
+                                    new SslServerAuthenticationOptions
+                                    {
+                                        ServerCertificateContext = context,
+                                    });
+                            }
                         });
 
                         listenOptions.Protocols = HttpProtocols.Http1;
