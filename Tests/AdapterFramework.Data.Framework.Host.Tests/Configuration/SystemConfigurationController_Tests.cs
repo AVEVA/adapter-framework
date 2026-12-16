@@ -315,6 +315,7 @@ public class SystemConfigurationController_Tests
 
         var statusCodeResult = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, statusCodeResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.GetDiscoveryStates(), Times.Once());
     }
 
     [Fact]
@@ -343,6 +344,7 @@ public class SystemConfigurationController_Tests
 
         var statusCodeResult = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, statusCodeResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.GetDiscoveryState(It.IsAny<string>()), Times.Once());
     }
 
     [Fact]
@@ -399,6 +401,7 @@ public class SystemConfigurationController_Tests
 
         var statusCodeResult = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, statusCodeResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.GetDiscoveryResult(It.IsAny<string>(), It.IsAny<DiscoveryOptions>()), Times.Once());
     }
 
     [Theory]
@@ -975,6 +978,7 @@ public class SystemConfigurationController_Tests
         result = configurationController.DataSelectionOperation(ComponentId, UnsupportedOperationString, ConfigurationId);
         objectResult = Assert.IsType<ObjectResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, objectResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.MergeWithDataSelection(It.IsAny<string>(), It.IsAny<bool>()), Times.Exactly(2));
     }
 
     [Fact]
@@ -2355,6 +2359,7 @@ public class SystemConfigurationController_Tests
         result = configurationController.DeleteDiscovery(NonExistentComponentId, ConfigurationId);
         var statusCodeResult = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, statusCodeResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.DeleteDiscovery(It.IsAny<string>()), Times.Once());
     }
 
     [Fact]
@@ -2376,6 +2381,7 @@ public class SystemConfigurationController_Tests
         result = configurationController.DeleteDiscovery(NonExistentComponentId, ConfigurationId);
         var statusCodeResult = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, statusCodeResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.DeleteDiscovery(It.IsAny<string>()), Times.Never());
     }
 
     [Fact]
@@ -2403,6 +2409,7 @@ public class SystemConfigurationController_Tests
         result = configurationController.DeleteDiscoveryResult(NonExistentComponentId, ConfigurationId);
         var statusCodeResult = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, statusCodeResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.DeleteDiscoveryResult(It.IsAny<string>()), Times.Once());
     }
 
     [Fact]
