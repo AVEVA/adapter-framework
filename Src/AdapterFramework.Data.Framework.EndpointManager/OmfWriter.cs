@@ -97,6 +97,7 @@ public class OmfWriter : IOmfWriter
     private bool _nonAcceptedSuccessWarned;
     private EndpointResponse _cachedResponse;
     private Guid? _cachedResponseBodyId;
+    private volatile Task _idleWait;
 
     #endregion
 
@@ -200,9 +201,9 @@ public class OmfWriter : IOmfWriter
     public string Id { get; }
 
     /// <summary>
-    /// Gets or sets how long the consumer waits on empty queues before checking them again without being woken.
+    /// Gets a value indicating whether the consumer has a pending wait on empty queues.
     /// </summary>
-    internal TimeSpan IdleWaitTimeout { get; set; } = TimeSpan.FromMilliseconds(BufferingConstants.IdleWaitTimeout);
+    internal bool IsWaitingForMessage => _idleWait is { IsCompleted: false };
 
     /// <inheritdoc/>
     public Uri TargetUri => SanitizeTargetUri(_client.Uri);
@@ -428,7 +429,7 @@ public class OmfWriter : IOmfWriter
                 {
                     try
                     {
-                        await _messageAvailable.WaitAsync(IdleWaitTimeout, _writerCts.Token);
+                        await WaitForMessageAsync();
                     }
                     catch (OperationCanceledException)
                     {
@@ -442,6 +443,13 @@ public class OmfWriter : IOmfWriter
         {
             _logger.LogInformation("OMF message buffer consumer task stopped. Endpoint: {Endpoint}.", _client.Uri);
         }
+    }
+
+    private Task WaitForMessageAsync()
+    {
+        var wait = _messageAvailable.WaitAsync(TimeSpan.FromMilliseconds(IdleWaitTimeout), _writerCts.Token);
+        _idleWait = wait;
+        return wait;
     }
 
     private async Task ProcessMessageAsync(MessageLease<ISerializedOmfMessage> lease, BackedUpOmfMessageQueue queue)

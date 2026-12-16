@@ -14,6 +14,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma warning disable CS0618 // Deliberately covers the obsolete Action<Message> constructor overload.
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -1019,7 +1020,7 @@ public class InstanceGroupingBlock_Tests
     [Fact]
     public void InstanceGroupingBlock_Post_StateMessage_AppliesToAlreadyQueuedMessages_Test()
     {
-        var flushedCounts = new List<int>();
+        var flushedCounts = new ConcurrentQueue<int>();
         using var workerBlocked = new ManualResetEventSlim();
         using var releaseWorker = new ManualResetEventSlim();
 
@@ -1030,7 +1031,10 @@ public class InstanceGroupingBlock_Tests
             {
                 if (m is InstanceMessage instance)
                 {
-                    flushedCounts.Add(instance.StreamingDataTotalCount);
+                    using (instance)
+                    {
+                        flushedCounts.Enqueue(instance.StreamingDataTotalCount);
+                    }
                     workerBlocked.Set();
                     releaseWorker.Wait(SpinWaitTimeout);
                 }
@@ -1057,7 +1061,7 @@ public class InstanceGroupingBlock_Tests
         releaseWorker.Set();
 
         Assert.True(SpinWait.SpinUntil(() => flushedCounts.Count == 3, SpinWaitTimeout));
-        Assert.Equal([5, 10, 10], flushedCounts);
+        Assert.Equal([5, 10, 10], flushedCounts.ToArray());
     }
 
     #endregion
@@ -1068,7 +1072,7 @@ public class InstanceGroupingBlock_Tests
     public void InstanceGroupingBlock_Post_PartitionedData_BatchSizeLimitsEachPartition_Test()
     {
         const int MaxBatchCount = 10;
-        var flushed = new List<(PartitionKey? Key, int Count)>();
+        var flushed = new ConcurrentQueue<(PartitionKey? Key, int Count)>();
 
         using var block = new InstanceGroupingBlock(
             new TestLogger(),
@@ -1077,7 +1081,10 @@ public class InstanceGroupingBlock_Tests
             {
                 if (m is InstanceMessage instance)
                 {
-                    flushed.Add((instance.PartitionKey, instance.StreamingDataTotalCount));
+                    using (instance)
+                    {
+                        flushed.Enqueue((instance.PartitionKey, instance.StreamingDataTotalCount));
+                    }
                 }
             },
             DummyFlushTypesStreamsAction,
@@ -1093,13 +1100,13 @@ public class InstanceGroupingBlock_Tests
 
         // Key1 fills first, on the 37th value, and flushes every partition.
         Assert.True(SpinWait.SpinUntil(() => flushed.Count >= keys.Length, SpinWaitTimeout));
-        var firstFlush = flushed.GetRange(0, keys.Length);
+        var firstFlush = flushed.ToArray();
         Assert.Equal(10, firstFlush.Single(f => f.Key == PartitionKey.Key1).Count);
         Assert.All(firstFlush.Where(f => f.Key != PartitionKey.Key1), f => Assert.Equal(9, f.Count));
 
         block.Post(new CommandMessage(true));
         Assert.True(SpinWait.SpinUntil(() => flushed.Sum(f => f.Count) == 40, SpinWaitTimeout));
-        Assert.All(flushed, f => Assert.InRange(f.Count, 1, MaxBatchCount));
+        Assert.All(flushed.ToArray(), f => Assert.InRange(f.Count, 1, MaxBatchCount));
     }
 
     #endregion

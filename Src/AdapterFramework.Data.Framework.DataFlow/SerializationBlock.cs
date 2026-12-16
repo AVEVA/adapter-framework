@@ -205,9 +205,9 @@ public class SerializationBlock : BaseBlock<Message>
             return;
         }
 
-        // The public processor validates synchronously so callers see oversize failures. Keep this
-        // check for messages posted directly to the block, using this block's serializer and limit.
-        var bytes = SerializeAndCompress(new Dictionary<string, RangeDeleteMessage[]>
+        // Match the public processor's byte-array preflight: streaming compression can produce a different size.
+        // Keep checking the limit here for messages posted directly to the block.
+        var bytes = SerializeAndCompressBuffered(new Dictionary<string, RangeDeleteMessage[]>
         {
             ["streamingdata"] = [message],
         });
@@ -574,25 +574,36 @@ public class SerializationBlock : BaseBlock<Message>
 
     private byte[] SerializeAndCompress<T>(T value)
     {
-        if (_compressor is null)
-        {
-            return _serializer.Serialize(value);
-        }
-
         if (_streamSerializer is null || _streamCompressor is null)
         {
-            var bytes = _serializer.Serialize(value);
-            return _compressor.Compress(bytes) ?? bytes;
+            return SerializeAndCompressBuffered(value);
         }
 
         // Compress while serializing, so a large payload is never held in memory uncompressed.
-        _compressionBuffer.SetLength(0);
-        using (var compression = _streamCompressor.CreateCompressionStream(_compressionBuffer))
+        try
         {
-            _streamSerializer.Serialize(compression, value);
-        }
+            using (var compression = _streamCompressor.CreateCompressionStream(_compressionBuffer))
+            {
+                _streamSerializer.Serialize(compression, value);
+            }
 
-        return _compressionBuffer.ToArray();
+            return _compressionBuffer.ToArray();
+        }
+        finally
+        {
+            _compressionBuffer.SetLength(0);
+            // Allow geometric growth for valid payloads, but don't retain an oversized batch's buffer.
+            if (_compressionBuffer.Capacity > 2L * _maxByteCount)
+            {
+                _compressionBuffer.Capacity = 0;
+            }
+        }
+    }
+
+    private byte[] SerializeAndCompressBuffered<T>(T value)
+    {
+        var bytes = _serializer.Serialize(value);
+        return _compressor?.Compress(bytes) ?? bytes;
     }
 
     /// <summary>

@@ -374,42 +374,38 @@ public sealed class DataGroupingBlock : BaseBlock<Message>
 
     private void ProcessIncomingDataBulkInChunks(BulkDataMessage bulkedData)
     {
-        if (bulkedData.PartitionKey != null)
+        if (bulkedData.PartitionKey is { } key)
         {
-            var valuesWithPartitionKey = GetValuesCollectionFromDynamicMessagesWithPartitionKey(bulkedData.PartitionKey.Value, bulkedData.Id);
+            List<object> valuesWithPartitionKey = null;
 
             foreach (var dataValue in bulkedData.Instances)
             {
+                valuesWithPartitionKey ??= GetValuesCollectionFromDynamicMessagesWithPartitionKey(key, bulkedData.Id);
                 valuesWithPartitionKey.Add(dataValue);
-                _batch.Add(bulkedData.PartitionKey, 1);
+                _batch.Add(key, 1);
 
-                if (_batch.IsFull(bulkedData.PartitionKey))
+                if (_batch.IsFull(key))
                 {
                     Flush();
-
-                    valuesWithPartitionKey = [];
-                    _dynamicMessagesWithPartitionKey.Add(bulkedData.PartitionKey.Value, new Dictionary<string, List<object>> { { bulkedData.Id, valuesWithPartitionKey } });
-
+                    valuesWithPartitionKey = null;
                 }
             }
 
             return;
         }
 
-        var values = GetValuesCollection(bulkedData);
+        List<object> values = null;
 
         foreach (var dataValue in bulkedData.Instances)
         {
-            values.Instances.Add(dataValue);
+            values ??= GetValuesCollection(bulkedData).Instances;
+            values.Add(dataValue);
             _batch.Add(null, 1);
 
             if (_batch.IsFull(null))
             {
                 Flush();
-
-                values = (bulkedData.Classification, new List<object>());
-
-                _staticAndDynamicMessages.Add(bulkedData.Id, values);
+                values = null;
             }
         }
     }

@@ -14,6 +14,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma warning disable CS0618 // Deliberately covers the obsolete Action<Message> constructor overload.
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -354,10 +355,10 @@ public class DataGroupingBlock_Tests
     public void DataGroupingBlock_Post_PartitionedData_BatchSizeLimitsEachPartition_Test()
     {
         const int MaxBatchCount = 10;
-        var flushed = new List<GroupedDataMessage>();
+        var flushed = new ConcurrentQueue<GroupedDataMessage>();
 
         using var dataGroupingBlock = new DataGroupingBlock(new TestLogger(), DataflowBlockOptions.Unbounded,
-            m => flushed.Add((GroupedDataMessage)m), DummyFlushTypesStreamsAction, MaxBatchCount, int.MaxValue, CancellationToken.None);
+            m => flushed.Enqueue((GroupedDataMessage)m), DummyFlushTypesStreamsAction, MaxBatchCount, int.MaxValue, CancellationToken.None);
 
         PartitionKey[] keys = [PartitionKey.Key1, PartitionKey.Key2, PartitionKey.Key3, PartitionKey.Key4];
         for (var i = 0; i < 40; i++)
@@ -367,10 +368,31 @@ public class DataGroupingBlock_Tests
 
         // Key1 fills first, on the 37th value, and flushes every partition.
         Assert.True(SpinWait.SpinUntil(() => flushed.Count == 1, WaitTime));
-        var partitionCounts = flushed[0].DynamicGroupingsWithPartitionKey.ToDictionary(p => p.Key, p => p.Value.Values.Sum(v => v.Count));
-        Assert.Equal(37, flushed[0].Count);
+        var firstFlush = Assert.Single(flushed.ToArray());
+        var partitionCounts = firstFlush.DynamicGroupingsWithPartitionKey.ToDictionary(p => p.Key, p => p.Value.Values.Sum(v => v.Count));
+        Assert.Equal(37, firstFlush.Count);
         Assert.Equal(10, partitionCounts[PartitionKey.Key1]);
         Assert.All(keys.Skip(1), key => Assert.Equal(9, partitionCounts[key]));
+    }
+
+    [Fact]
+    public void DataGroupingBlock_Post_PartitionedBulkEndingOnFlush_DoesNotLeaveEmptyStreamEntry_Test()
+    {
+        const int MaxBatchCount = 10;
+        var flushed = new ConcurrentQueue<GroupedDataMessage>();
+
+        using var dataGroupingBlock = new DataGroupingBlock(new TestLogger(), DataflowBlockOptions.Unbounded,
+            m => flushed.Enqueue((GroupedDataMessage)m), DummyFlushTypesStreamsAction, MaxBatchCount, int.MaxValue, CancellationToken.None);
+
+        // Over the limit, so it is chunked; its last value fills the batch and flushes.
+        dataGroupingBlock.Post(new BulkDataMessage("first", Classification.Dynamic, Enumerable.Range(0, 2 * MaxBatchCount).Cast<object>().ToList(), MessageAction.Default, PartitionKey.Key1));
+        dataGroupingBlock.Post(new BulkDataMessage("second", Classification.Dynamic, Enumerable.Range(0, MaxBatchCount).Cast<object>().ToList(), MessageAction.Default, PartitionKey.Key1));
+
+        Assert.True(SpinWait.SpinUntil(() => flushed.Count == 3, WaitTime));
+        var lastFlush = flushed.ToArray()[2];
+        var streams = lastFlush.DynamicGroupingsWithPartitionKey[PartitionKey.Key1];
+        Assert.Equal("second", Assert.Single(streams).Key);
+        Assert.Equal(MaxBatchCount, streams["second"].Count);
     }
 
     [Fact]

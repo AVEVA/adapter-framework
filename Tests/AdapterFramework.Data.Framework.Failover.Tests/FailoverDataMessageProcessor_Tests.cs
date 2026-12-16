@@ -78,25 +78,23 @@ public class FailoverDataMessageProcessor_Tests : IDisposable
     }
 
     [Fact]
-    public void FailoverDataMessageProcessor_HotMode_ProcessOmfMessage_WakesIdleConsumer()
+    public async Task FailoverDataMessageProcessor_HotMode_ProcessOmfMessage_WakesIdleConsumer()
     {
-        var endpoint = GetMockOmfDataEndpointManager();
+        var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var endpoint = new Mock<IOmfDataEndpointManager>();
+        endpoint.Setup(x => x.SendMessage(It.IsAny<ISerializedOmfMessage>())).Callback(() => sent.TrySetResult());
         using var processor = new FailoverDataMessageProcessor(new Mock<ILogger>().Object,
-            GetMockConfigurationProvider("WakesIdleConsumer").Object, endpoint.Object)
-        {
-            IdleWaitTimeout = TimeSpan.FromMinutes(1),
-        };
+            GetMockConfigurationProvider("WakesIdleConsumer").Object, endpoint.Object);
         processor.Initialize();
         processor.UpdateMode(FailoverMode.Hot);
         processor.UpdateState(FailoverRole.Primary, default);
 
-        // Let the consumer find the buffer empty and start waiting with the long timeout.
-        Thread.Sleep(500);
+        Assert.True(SpinWait.SpinUntil(() => processor.IsWaitingForMessage, 5000));
 
         processor.ProcessOmfMessage(new AdapterFramework.Data.Framework.Messages.SerializedOmfMessage(
             MessageType.Data, System.Text.Encoding.UTF8.GetBytes("[]"), MessageAction.Create, 1, OmfVersion.Omf12));
 
-        Assert.True(SpinWait.SpinUntil(() => _sentMessages.Count == 1, 5000));
+        await sent.Task.WaitAsync(TimeSpan.FromSeconds(5));
         processor.UpdateMode(FailoverMode.NotConfigured);
     }
 

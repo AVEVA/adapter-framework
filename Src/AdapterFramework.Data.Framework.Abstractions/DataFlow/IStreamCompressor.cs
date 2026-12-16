@@ -23,8 +23,9 @@ namespace AdapterFramework.Data.Framework.Abstractions.DataFlow;
 public interface IStreamCompressor : ICompressor
 {
     /// <summary>
-    /// Creates a stream that compresses the data written to it into <paramref name="destination"/>. The compressed
-    /// output must equal the bytes returned by <see cref="ICompressor.Compress(byte[])"/> for the same data.
+    /// Creates a stream that compresses data into <paramref name="destination"/> using the compressor's format.
+    /// The output must decompress to the original data; its bytes and length may differ from
+    /// <see cref="ICompressor.Compress(byte[])"/> for the same input.
     /// </summary>
     /// <param name="destination">The stream that receives the compressed data. It is left open.</param>
     /// <returns>The compressing stream. Disposing it writes the remaining compressed data.</returns>

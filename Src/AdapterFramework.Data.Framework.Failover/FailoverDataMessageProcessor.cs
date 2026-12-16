@@ -50,6 +50,7 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
 
     private CancellationTokenSource _internalDataQueueConsumerCts;
     private Task _internalDataQueueConsumerTask;
+    private volatile Task _idleWait;
 
     private long _lastDataProcessedTimeTicks;
 
@@ -76,9 +77,9 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
     public DateTime LastDataProcessedTime => new(Interlocked.Read(ref _lastDataProcessedTimeTicks), DateTimeKind.Utc);
 
     /// <summary>
-    /// Gets or sets how long the hot buffer consumer waits on an empty buffer before checking it again without being woken.
+    /// Gets a value indicating whether the hot buffer consumer has a pending wait on an empty queue.
     /// </summary>
-    internal TimeSpan IdleWaitTimeout { get; set; } = TimeSpan.FromMilliseconds(BufferingConstants.IdleWaitTimeout);
+    internal bool IsWaitingForMessage => _idleWait is { IsCompleted: false };
 
     #endregion
 
@@ -327,7 +328,7 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
                 }
                 else
                 {
-                    await _messageAvailable.WaitAsync(IdleWaitTimeout, _internalDataQueueConsumerCts.Token);
+                    await WaitForMessageAsync();
                 }
             }
         }
@@ -335,6 +336,13 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
         {
             _logger.LogDebug("Failover buffer consumer task stopped.");
         }
+    }
+
+    private Task WaitForMessageAsync()
+    {
+        var wait = _messageAvailable.WaitAsync(TimeSpan.FromMilliseconds(BufferingConstants.IdleWaitTimeout), _internalDataQueueConsumerCts.Token);
+        _idleWait = wait;
+        return wait;
     }
 
     private void TrimInternalDataQueue(DateTime receivedLastDataProcessedTime)

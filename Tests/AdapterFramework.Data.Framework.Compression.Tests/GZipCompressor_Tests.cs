@@ -34,7 +34,7 @@ public class GZipCompressor_Tests
     }
 
     [Fact]
-    public void GZipCompressor_CreateCompressionStream_MatchesCompress()
+    public void GZipCompressor_CreateCompressionStream_RoundTripsDataWrittenInSegments()
     {
         var data = new byte[100_000];
         new Random(1).NextBytes(data.AsSpan(0, 1000));
@@ -48,7 +48,7 @@ public class GZipCompressor_Tests
         }
 
         Assert.True(destination.CanWrite);
-        Assert.Equal(compressor.Compress(data), destination.ToArray());
+        Assert.Equal(data, compressor.Decompress(destination.ToArray()));
     }
 
     [Fact]

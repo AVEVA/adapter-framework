@@ -626,30 +626,32 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
 
     private void ProcessIncomingDataBulkInChunks(BulkDataMessage bulkedData)
     {
-        if (bulkedData.PartitionKey != null)
+        if (bulkedData.PartitionKey is { } key)
         {
-            var dynamicValues = GetValuesCollectionFromDynamicMessagesWithPartitionKey(bulkedData.PartitionKey.Value, bulkedData.Id);
+            List<object> dynamicValues = null;
 
             foreach (var dataValue in bulkedData.Instances)
             {
-                Track(bulkedData.Scope)?.AddValues(bulkedData.PartitionKey, bulkedData.Id, bulkedData.Scope, dynamicValues.Count, 1);
+                dynamicValues ??= GetValuesCollectionFromDynamicMessagesWithPartitionKey(key, bulkedData.Id);
+                Track(bulkedData.Scope)?.AddValues(key, bulkedData.Id, bulkedData.Scope, dynamicValues.Count, 1);
                 dynamicValues.Add(dataValue);
-                _batch.Add(bulkedData.PartitionKey, 1);
+                _batch.Add(key, 1);
 
-                if (_batch.IsFull(bulkedData.PartitionKey))
+                if (_batch.IsFull(key))
                 {
                     Flush(_messageAction);
-                    dynamicValues = GetValuesCollectionFromDynamicMessagesWithPartitionKey(bulkedData.PartitionKey.Value, bulkedData.Id);
+                    dynamicValues = null;
                 }
             }
 
             return;
         }
 
-        var values = GetOrCreateValuesCollection(bulkedData.Id);
+        List<object> values = null;
 
         foreach (var dataValue in bulkedData.Instances)
         {
+            values ??= GetOrCreateValuesCollection(bulkedData.Id);
             Track(bulkedData.Scope)?.AddValues(null, bulkedData.Id, bulkedData.Scope, values.Count, 1);
             values.Add(dataValue);
             _totalStreamingDataCount++;
@@ -658,7 +660,7 @@ public sealed class InstanceGroupingBlock : BaseBlock<Message>
             if (_batch.IsFull(null))
             {
                 Flush(_messageAction);
-                values = GetOrCreateValuesCollection(bulkedData.Id);
+                values = null;
             }
         }
     }

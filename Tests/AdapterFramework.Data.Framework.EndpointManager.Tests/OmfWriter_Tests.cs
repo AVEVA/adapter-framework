@@ -587,10 +587,7 @@ public class OmfWriter_Tests : IDisposable
     public void OmfWriter_SendMessage_WakesIdleConsumer()
     {
         _testEndpoint.StartListening();
-        _omfWriter.IdleWaitTimeout = TimeSpan.FromMinutes(1);
-
-        // Let the consumer end its current wait and start waiting with the long timeout.
-        Thread.Sleep(500);
+        Assert.True(SpinWait.SpinUntil(() => _omfWriter.IsWaitingForMessage, TimeToWaitForBufferedRetry));
 
         const string TestMessage = "testMsg_wakesIdleConsumer";
         _omfWriter.SendMessage(new SerializedOmfMessage(MessageType.Data, Encoding.UTF8.GetBytes(TestMessage), MessageAction.Create, 1, OmfVersion.Omf12));
