@@ -96,8 +96,7 @@ public static class SystemHost
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
         _logManager = new LogManager(configurationProvider);
-        _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
-        _aspNetLogger ??= new DataFrameworkLogger(AspNetLogSourceName, new LoggerConfiguration() { LogLevel = LogLevel.Warning }, _loggingDirectoryPath);
+        _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);        
 
         try
         {
