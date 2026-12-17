@@ -18,6 +18,7 @@ using System.IO;
 using System.Net;
 using System.Net.Security;
 using System.Runtime.CompilerServices;
+using System.Security.Authentication;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
@@ -210,7 +211,7 @@ public static class SystemHost
                                 var context = _httpsServerCertificateRuntimeState?.GetActiveContext();
                                 if (context is null)
                                 {   
-                                    throw new InvalidOperationException("Server certificate context is null. No valid server certificate is available.");
+                                    throw new AuthenticationException("Server certificate context is null. No valid server certificate is available.");
                                 }
                                 
                                 return new ValueTask<SslServerAuthenticationOptions>(

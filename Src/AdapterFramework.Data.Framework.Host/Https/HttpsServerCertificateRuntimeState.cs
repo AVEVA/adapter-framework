@@ -304,7 +304,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
 
             foreach (var warning in loadResult.Warnings)
             {
-                if (!IsStartupOrChangeReason(reason))
+                if (!IsStartupOrChangeReason(reason) && string.Equals(previousThumbprint, activatedGeneration.Certificate.Leaf.Thumbprint, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
