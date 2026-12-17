@@ -16,6 +16,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography.X509Certificates;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Helpers;
 using AdapterFramework.Data.Framework.Messages.Awaitable;
@@ -99,8 +100,8 @@ public class EdgeSystemHelper_Tests
     [Theory]
     [InlineData("::1")]
     [InlineData("address.invalid")]
-    [InlineData("1.2.3.4.5")]    
-    [InlineData("256.0.0.1")]    
+    [InlineData("1.2.3.4.5")]
+    [InlineData("256.0.0.1")]
     public void GetBindAddress_InvalidAddresses_Throws(string bindAddress)
     {
         var configuration = CreateConfiguration("1", bindAddress: bindAddress);
@@ -114,7 +115,7 @@ public class EdgeSystemHelper_Tests
     [Theory]
     [InlineData(ConfigurationConstants.MinPortNumber)]
     [InlineData(ConfigurationConstants.MaxPortNumber)]
-    [InlineData(5656)]    
+    [InlineData(5656)]
     public void GetHttpsPort_ValidPortNumber_ReturnsConfiguredValue(int httpsPort)
     {
         var configuration = CreateConfiguration("1", "0.0.0.0", httpsPort: httpsPort);
@@ -132,16 +133,54 @@ public class EdgeSystemHelper_Tests
     public void GetHttpsPort_InvalidPortNumber_Throws(int httpsPort)
     {
         var configuration = CreateConfiguration("1", "0.0.0.0", httpsPort: httpsPort);
-        
+
         Assert.Throws<InvalidOperationException>(() => EdgeSystemHelper.GetHttpsPort(configuration));
+    }
+
+    [Fact]
+    public void GetServerCertificateSettings_FieldsOmitted_UsesDefaults()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                [ConfigurationConstants.ApplicationHttpsSettingsKey + ":ServerCertificate:Thumbprint"] = "81A8910388C258B611FAF5602BD67F8460D6D1C7",
+            })
+            .Build();
+
+        var settings = EdgeSystemHelper.GetServerCertificateSettings(configuration);
+
+        Assert.Equal(CertificateSelectionMode.Store, settings.SelectionMode);
+        Assert.Equal(StoreName.My, settings.StoreName);
+        Assert.Equal(StoreLocation.LocalMachine, settings.StoreLocation);
+        Assert.Equal(CertificateValidationMode.AllowExpiredAndRevoked, settings.ValidationMode);
+    }
+
+    [Fact]
+    public void GetServerCertificateSettings_EnumNames_Bind()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                [ConfigurationConstants.ApplicationHttpsSettingsKey + ":ServerCertificate:SelectionMode"] = "path",
+                [ConfigurationConstants.ApplicationHttpsSettingsKey + ":ServerCertificate:StoreLocation"] = "CurrentUser",
+                [ConfigurationConstants.ApplicationHttpsSettingsKey + ":ServerCertificate:ValidationMode"] = "Strict",
+            })
+            .Build();
+
+        var settings = EdgeSystemHelper.GetServerCertificateSettings(configuration);
+
+        Assert.Equal(CertificateSelectionMode.Path, settings.SelectionMode);
+        Assert.Equal(StoreLocation.CurrentUser, settings.StoreLocation);
+        Assert.Equal(CertificateValidationMode.Strict, settings.ValidationMode);
     }
 
     private static IConfiguration CreateConfiguration(string maxActiveScopes, string bindAddress = "0.0.0.0", int httpsPort = 5590) =>
         new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string> { 
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
                 [ConfigurationConstants.MaxActiveAwaitableScopesKey] = maxActiveScopes,
                 [ConfigurationConstants.ApplicationBindAddressKey] = bindAddress,
-                [ConfigurationConstants.ApplicationPortKey] = httpsPort.ToString(CultureInfo.InvariantCulture),    
+                [ConfigurationConstants.ApplicationPortKey] = httpsPort.ToString(CultureInfo.InvariantCulture),
             })
             .Build();
 }

@@ -41,6 +41,8 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
     private readonly HostNameSet _hostNames;
     private readonly ILogger _systemLogger;
     private readonly Func<DateTime> _utcNowProvider;
+    private readonly TimeSpan? _configuredCertificateRetryInterval;
+    private readonly TimeSpan? _certificateRetirementGracePeriod;
     private readonly HashSet<string> _expirationWarningsLogged = new(StringComparer.InvariantCultureIgnoreCase);
     private readonly List<FileSystemWatcher> _certificateFileWatchers = [];
     private readonly List<CertificateGeneration> _retiredCertificates = [];
@@ -62,7 +64,9 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         IConfiguration configuration,
         HostNameSet hostNames,
         ILogger systemLogger,
-        Func<DateTime> utcNowProvider = null)
+        Func<DateTime> utcNowProvider = null,
+        TimeSpan? configuredCertificateRetryInterval = null,
+        TimeSpan? certificateRetirementGracePeriod = null)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(hostNames);
@@ -72,6 +76,8 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         _hostNames = hostNames;
         _systemLogger = systemLogger;
         _utcNowProvider = utcNowProvider ?? (() => DateTime.UtcNow);
+        _configuredCertificateRetryInterval = configuredCertificateRetryInterval ?? ConfiguredCertificateRetryInterval;
+        _certificateRetirementGracePeriod = certificateRetirementGracePeriod ?? CertificateRetirementGracePeriod;
     }
 
     public X509Certificate2 GetActiveCertificate() => _activeGeneration?.Certificate.Leaf;
@@ -100,7 +106,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             _configurationChangeSubscription = ChangeToken.OnChange(
                 () => _configuration.GetReloadToken(),
                 OnConfigurationChanged);
-            _retryTimer = new Timer(_ => RefreshFromTimer("PeriodicRetry"), null, ConfiguredCertificateRetryInterval, ConfiguredCertificateRetryInterval);
+            _retryTimer = new Timer(_ => RefreshFromTimer("PeriodicRetry"), null, _configuredCertificateRetryInterval.Value, _configuredCertificateRetryInterval.Value);
             _started = true;
         }
     }
@@ -425,7 +431,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         }
 
         _retiredCertificates.Add(generation);
-        generation.ScheduleRetirement(CertificateRetirementGracePeriod, retired =>
+        generation.ScheduleRetirement(_certificateRetirementGracePeriod.Value, retired =>
         {
             lock (_sync)
             {
@@ -496,9 +502,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
 
     private ServerCertificateSettings GetCertificateConfiguration()
     {
-        var settings = _configuration.GetSection(ConfigurationConstants.ApplicationHttpsSettingsKey)
-            .Get<HttpsSettings>()?.ServerCertificate;
-        return settings
+        return EdgeSystemHelper.GetServerCertificateSettings(_configuration) 
                ?? throw new InvalidOperationException($"{ConfigurationConstants.HttpsServerCertificateSection} is not configured.");
     }
 

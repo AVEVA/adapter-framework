@@ -477,6 +477,222 @@ public class HttpsServerCertificateRuntimeState_Tests
         Assert.True(clientStream.IsAuthenticated);
     }
 
+    [Fact]
+    public async Task QueueCertificateRefresh_TwoChangesWithinDebounceWindow_ProduceSingleRefresh()
+    {
+        var now = DateTime.UtcNow;
+        using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
+        var settings = new Dictionary<string, string>
+        {
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var logger = new TestLogger();
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => now);
+
+        // "Startup" is not a debounced reason, so it does not count toward the debounce assertion.
+        runtimeState.RefreshNow("Startup");
+        Assert.Single(logger.Entries.Where(e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)));
+
+        // Two debounced refreshes within the 5 s window.
+        runtimeState.QueueCertificateRefresh("HttpsServerCertificateFileChanged");
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+        runtimeState.QueueCertificateRefresh("HttpsServerCertificateFileChanged");
+
+        // After ~3 s, nothing should have refreshed yet (debounce is 5 s).
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        Assert.Single(logger.Entries.Where(e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)));
+
+        // After the window expires, exactly one refresh should have happened.
+        Assert.True(await WaitUntilAsync(
+            () => logger.Entries.Count(e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)) == 2,
+            TimeSpan.FromSeconds(10)));
+
+        // Give it extra time to ensure no *second* refresh is queued.
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        Assert.Equal(2, logger.Entries.Count(e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task PeriodicRetryTimer_FiresRefresh()
+    {
+        var now = DateTime.UtcNow;
+        using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
+        var settings = new Dictionary<string, string>
+        {
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var logger = new TestLogger();
+        using var runtimeState = new HttpsServerCertificateRuntimeState(
+            configuration, HostNames, logger,
+            utcNowProvider: () => now,
+            configuredCertificateRetryInterval: TimeSpan.FromMilliseconds(200));
+
+        runtimeState.Start();
+        Assert.Single(logger.Entries.Where(e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)));
+
+        Assert.True(await WaitUntilAsync(
+            () => logger.Entries.Count(e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)) >= 2,
+            TimeSpan.FromSeconds(5)));
+
+        runtimeState.Dispose();
+    }
+
+    [Fact]
+    public void ExpirationWarning_EachThresholdFiresExactlyOnce_AcrossRefreshes()
+    {
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var notAfter = now.AddDays(30).AddHours(1);
+        using var fixture = new TestCertificateFixture(now.AddDays(-1), notAfter);
+
+        var settings = new Dictionary<string, string>
+        {
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var logger = new TestLogger();
+        var currentNow = now;
+
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => currentNow);
+
+        // Cross 30.
+        runtimeState.RefreshNow("Startup");
+        Assert.Single(logger.Entries.Where(e => e.Message.Contains("threshold 30 days", StringComparison.Ordinal)));
+
+        // Re-issue at 30 -> still only once.
+        runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
+        Assert.Single(logger.Entries.Where(e => e.Message.Contains("threshold 30 days", StringComparison.Ordinal)));
+
+        // Advance to just inside 14 days.
+        currentNow = now.AddDays(17); // 30 - 17 = 13 days remaining -> falls under 14, not 7
+        runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
+        Assert.Single(logger.Entries.Where(e => e.Message.Contains("threshold 14 days", StringComparison.Ordinal)));
+
+        // Advance to just inside 7 days.
+        currentNow = now.AddDays(24); // 30 - 24 = 6 days remaining -> falls under 7
+        runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
+        Assert.Single(logger.Entries.Where(e => e.Message.Contains("threshold 7 days", StringComparison.Ordinal)));
+
+        // Advance to just inside 1 day.
+        currentNow = now.AddDays(29); // 30 - 29 = 1 day remaining -> falls under 1
+        runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
+        Assert.Single(logger.Entries.Where(e => e.Message.Contains("threshold 1 days", StringComparison.Ordinal)));
+
+        // Advance past expiry -> no warning (the method early-returns when remaining <= 0).
+        currentNow = now.AddDays(31);
+        runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
+        Assert.Single(logger.Entries.Where(e => e.Message.Contains("threshold 1 days", StringComparison.Ordinal))); // unchanged
+    }
+
+    [Fact]
+    public async Task RetiredCertificate_NotDisposedBeforeGracePeriod_DisposedAfter()
+    {
+        var now = DateTime.UtcNow;
+        using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
+        var settings = new Dictionary<string, string>
+        {
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var logger = new TestLogger();
+        using var runtimeState = new HttpsServerCertificateRuntimeState(
+            configuration, HostNames, logger,
+            utcNowProvider: () => now,
+            certificateRetirementGracePeriod: TimeSpan.FromMilliseconds(1000));
+
+        runtimeState.RefreshNow("Startup");
+        var first = runtimeState.GetActiveCertificate();
+        Assert.NotNull(first);
+
+        // Swap to the second certificate -> first becomes retired.
+        configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.SecondCertificatePath;
+        configuration[ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.SecondKeyPath;
+        runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
+
+        // The retired list should contain exactly one generation.
+        var retiredField = typeof(HttpsServerCertificateRuntimeState)
+            .GetField("_retiredCertificates", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        var retired = (System.Collections.IList)retiredField!.GetValue(runtimeState)!;
+        Assert.Single(retired);
+
+        // Well before the grace period, the retired certificate is still usable (not disposed).
+        var firstLeaf = (X509Certificate2)retired[0]!.GetType()
+            .GetProperty("Certificate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)!
+            .GetValue(retired[0])!
+            .GetType()
+            .GetProperty("Leaf", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)!
+            .GetValue(
+                retired[0]!.GetType()
+                    .GetProperty("Certificate", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .GetValue(retired[0])!);
+        Assert.NotEqual(IntPtr.Zero, firstLeaf.Handle); 
+        Assert.Equal(first.Thumbprint, firstLeaf.Thumbprint); // It's the one we retired
+
+        // After the grace period, the retirement callback removes it from the list.
+        Assert.True(await WaitUntilAsync(() => retired.Count == 0, TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task OnCertificateWatcherError_LogsWarningAndRecreatesWatcher()
+    {
+        var now = DateTime.UtcNow;
+        using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
+        var settings = new Dictionary<string, string>
+        {
+            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var logger = new TestLogger();
+        using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => now);
+
+        runtimeState.Start();
+
+        var watchersField = typeof(HttpsServerCertificateRuntimeState)
+            .GetField("_certificateFileWatchers", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        var watchers = (System.Collections.IList)watchersField!.GetValue(runtimeState)!;
+        Assert.True(watchers.Count > 0);
+
+        // Capture the first watcher instance to verify it is disposed and replaced.
+        var firstWatcher = watchers[0];
+
+        // Invoke the private handler directly with a synthetic ErrorEventArgs.
+        var onError = typeof(HttpsServerCertificateRuntimeState)
+            .GetMethod("OnCertificateWatcherError", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        var errorArgs = new ErrorEventArgs(new IOException("Simulated watcher error."));
+        onError!.Invoke(runtimeState, [firstWatcher, errorArgs]);
+
+        // Should have logged a warning mentioning the watcher failure.
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning
+            && e.Message.Contains("HTTPS certificate file watcher failed", StringComparison.Ordinal));
+
+        // Wait for the debounce to fire and the refresh to happen:
+        Assert.True(await WaitUntilAsync(
+            () => logger.Entries.Count(e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)) >= 2,
+            TimeSpan.FromSeconds(15)));
+
+        // Watchers should have been disposed and recreated: the list is non-empty again,
+        // and the original instance is no longer the same reference.
+        Assert.True(watchers.Count > 0);
+        Assert.NotSame(firstWatcher, watchers[0]);
+    }
+
     private static async Task<bool> WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;

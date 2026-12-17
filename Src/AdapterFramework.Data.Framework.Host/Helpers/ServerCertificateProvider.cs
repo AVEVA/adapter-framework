@@ -133,7 +133,18 @@ internal static class ServerCertificateProvider
 
         var bundle = new X509Certificate2Collection();
         bundle.ImportFromPemFile(path);
-        var intermediates = new X509Certificate2Collection(bundle.Skip(1).ToArray());
+        var intermediates = new X509Certificate2Collection();
+
+        foreach (var cert in bundle.Skip(1))
+        {
+            if (cert.SubjectName.RawData.AsSpan().SequenceEqual(cert.IssuerName.RawData))
+            {
+                cert.Dispose();   // self-signed root: clients already have it, and it shouldn't go into the CA store
+                continue;
+            }
+
+            intermediates.Add(cert);
+        }
 
         X509Certificate2 leaf;
         if (!OperatingSystem.IsWindows())
