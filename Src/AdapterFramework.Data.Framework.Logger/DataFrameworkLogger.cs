@@ -114,17 +114,6 @@ public class DataFrameworkLogger : IInstrumentedLogger, IDisposable, ILoggerConf
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception exception, Func<TState, Exception, string> formatter)
     {
-        if (!IsEnabled(logLevel))
-        {
-            return;
-        }
-
-        if (exception != null)
-        {
-            WriteException(state?.ToString(), exception, logLevel);
-            return;
-        }
-
         if (eventId.Name == RequestAuditEventName &&
             logLevel is LogLevel.Information or LogLevel.Warning &&
             state is IReadOnlyList<KeyValuePair<string, object>> { Count: > 0 } properties &&
@@ -137,6 +126,17 @@ public class DataFrameworkLogger : IInstrumentedLogger, IDisposable, ILoggerConf
             }
 
             _logger?.Write((LogEventLevel)logLevel, template, values);
+            return;
+        }
+
+        if (!IsEnabled(logLevel))
+        {
+            return;
+        }
+
+        if (exception != null)
+        {
+            WriteException(state?.ToString(), exception, logLevel);
             return;
         }
 

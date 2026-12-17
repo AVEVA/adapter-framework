@@ -64,6 +64,39 @@ public class DataFrameworkLogger_Tests
     }
 
     [Fact]
+    public void Log_RequestAuditWithException_PreservesStructuredAuditRecord()
+    {
+        var logSource = $"AuditTest_{Guid.NewGuid():N}";
+        var folder = GetLoggerDirectoryPath();
+
+        try
+        {
+            using (var logger = new DataFrameworkLogger(logSource, new LoggerConfiguration(), folder))
+            {
+                logger.LogInformation(new EventId(0, DataFrameworkLogger.RequestAuditEventName),
+                    new InvalidOperationException("exception-canary"),
+                    "RequestAudit Subject={Subject}", "test caller");
+            }
+
+            var logFile = Assert.Single(Directory.GetFiles(folder, $"{logSource}-*.txt"));
+            var loggedText = File.ReadAllText(logFile);
+
+            Assert.Contains("RequestAudit Subject=\"test caller\"", loggedText, StringComparison.Ordinal);
+            Assert.DoesNotContain("exception-canary", loggedText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                foreach (var logFile in Directory.GetFiles(folder, $"{logSource}-*.txt"))
+                {
+                    File.Delete(logFile);
+                }
+            }
+        }
+    }
+
+    [Fact]
     public void Logger_BeginScope()
     {
         var logConfiguration = new LoggerConfiguration();
