@@ -14,7 +14,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
-using AdapterFramework.Data.DataModel.Converters;
 
 namespace AdapterFramework.Data.DataModel;
 
@@ -28,7 +27,6 @@ public class NullablePropertyDefinition : PropertyDefinition
     /// <remarks>Type and RefTypeId are mutually exclusive, and at least one is required.</remarks>
     [JsonPropertyOrder(0)]
     [JsonPropertyName(Tokens.Type)]
-    [JsonConverter(typeof(RequiredPropertyConverter<string[]>))]
     [SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "OMF Type field must serialize as an array per contract.")]
     public new string[] Type { get; set; }
 }

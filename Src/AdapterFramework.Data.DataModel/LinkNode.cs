@@ -13,14 +13,15 @@
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 using System.Text.Json.Serialization;
-using AdapterFramework.Data.DataModel.Converters;
 
 namespace AdapterFramework.Data.DataModel;
 
 /// <summary>
 /// An object representing an OMF Link Node, either the source or the target of an OMF Link Type.
 /// </summary>
-[JsonConverter(typeof(PolymorphicWriteOnlyJsonConverter<LinkNode>))]
+[JsonDerivedType(typeof(DataStreamLinkNode))]
+[JsonDerivedType(typeof(DataTypeLinkNode))]
+[JsonDerivedType(typeof(RelationshipLinkNode))]
 public abstract class LinkNode
 {
     /// <summary>

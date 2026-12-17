@@ -40,6 +40,7 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
 
     // Separate from _lockObject because StopConsumingInternalDataQueue waits for the consumer while holding _lockObject.
     private readonly object _internalQueueReadLock = new();
+    private readonly MessageAvailableSignal _messageAvailable = new();
 
     private BufferingConfiguration _bufferingConfiguration;
 
@@ -49,6 +50,7 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
 
     private CancellationTokenSource _internalDataQueueConsumerCts;
     private Task _internalDataQueueConsumerTask;
+    private volatile Task _idleWait;
 
     private long _lastDataProcessedTimeTicks;
 
@@ -73,6 +75,11 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
     /// Read without a lock so a stalled send can't delay the failover heartbeat.
     /// </summary>
     public DateTime LastDataProcessedTime => new(Interlocked.Read(ref _lastDataProcessedTimeTicks), DateTimeKind.Utc);
+
+    /// <summary>
+    /// Gets a value indicating whether the hot buffer consumer has a pending wait on an empty queue.
+    /// </summary>
+    internal bool IsWaitingForMessage => _idleWait is { IsCompleted: false };
 
     #endregion
 
@@ -102,6 +109,7 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
                     ProcessTimeTicks = messageReceivedTime.Ticks,
                 };
                 _internalBackedUpMessageQueue.Enqueue(failoverMessage);
+                _messageAvailable.Set();
             }
             else
             {
@@ -217,6 +225,7 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
             _internalPersistentMessageQueue?.Dispose();
             _internalFileQueue?.Dispose();
             _internalDataQueueConsumerCts?.Dispose();
+            _messageAvailable.Dispose();
         }
 
         _disposed = true;
@@ -319,7 +328,7 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
                 }
                 else
                 {
-                    await Task.Delay(BufferingConstants.BufferRetryInterval, _internalDataQueueConsumerCts.Token);
+                    await WaitForMessageAsync();
                 }
             }
         }
@@ -327,6 +336,13 @@ public class FailoverDataMessageProcessor : IFailoverDataMessageProcessor
         {
             _logger.LogDebug("Failover buffer consumer task stopped.");
         }
+    }
+
+    private Task WaitForMessageAsync()
+    {
+        var wait = _messageAvailable.WaitAsync(TimeSpan.FromMilliseconds(BufferingConstants.IdleWaitTimeout), _internalDataQueueConsumerCts.Token);
+        _idleWait = wait;
+        return wait;
     }
 
     private void TrimInternalDataQueue(DateTime receivedLastDataProcessedTime)

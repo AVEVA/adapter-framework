@@ -15,7 +15,6 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
-using AdapterFramework.Data.DataModel.Converters;
 using AdapterFramework.Data.DataModel.Extensions;
 using AdapterFramework.Data.Framework.Extensions;
 
@@ -69,6 +68,5 @@ public class TypeEnumField
     /// <summary>Gets or sets required Enum values field.</summary>
     [JsonPropertyOrder(2)]
     [JsonPropertyName(Tokens.Values)]
-    [JsonConverter(typeof(RequiredPropertyConverter<IEnumerable<EnumValueItem>>))]
     public IEnumerable<EnumValueItem> Values { get; set; }
 }

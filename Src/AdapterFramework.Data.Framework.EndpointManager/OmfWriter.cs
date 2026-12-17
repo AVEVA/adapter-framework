@@ -76,6 +76,7 @@ public class OmfWriter : IOmfWriter
     private readonly PersistentOmfMessageQueue _persistentMetadataQueue;
     private readonly PersistentOmfMessageQueue _persistentDataQueue;
     private readonly Task _bufferConsumerTask;
+    private readonly MessageAvailableSignal _messageAvailable = new();
     private readonly CancellationTokenSource _writerCts;
     private readonly TimeSpan _maxRetryDelay = TimeSpan.FromMinutes(5);
     private readonly TimeSpan _retryFirstDelay = TimeSpan.FromSeconds(1);
@@ -96,6 +97,7 @@ public class OmfWriter : IOmfWriter
     private bool _nonAcceptedSuccessWarned;
     private EndpointResponse _cachedResponse;
     private Guid? _cachedResponseBodyId;
+    private volatile Task _idleWait;
 
     #endregion
 
@@ -198,6 +200,11 @@ public class OmfWriter : IOmfWriter
 
     public string Id { get; }
 
+    /// <summary>
+    /// Gets a value indicating whether the consumer has a pending wait on empty queues.
+    /// </summary>
+    internal bool IsWaitingForMessage => _idleWait is { IsCompleted: false };
+
     /// <inheritdoc/>
     public Uri TargetUri => SanitizeTargetUri(_client.Uri);
 
@@ -280,6 +287,8 @@ public class OmfWriter : IOmfWriter
         {
             _dataQueue.Enqueue(serializedMessage);
         }
+
+        _messageAvailable.Set();
     }
 
     public void UpdateBufferSize(int newMaxBufferSizeMB)
@@ -343,6 +352,7 @@ public class OmfWriter : IOmfWriter
             _dataQueue.Dispose();
             _client.Dispose();
             _writerCts.Dispose();
+            _messageAvailable.Dispose();
 
             _metadataFileQueue?.Dispose();
             _dataFileQueue?.Dispose();
@@ -417,7 +427,15 @@ public class OmfWriter : IOmfWriter
                 }
                 else
                 {
-                    await Task.Delay(BufferRetryInterval);
+                    try
+                    {
+                        await WaitForMessageAsync();
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Stopping while idle is a normal shutdown, not an interrupted send.
+                        break;
+                    }
                 }
             }
         }
@@ -425,6 +443,13 @@ public class OmfWriter : IOmfWriter
         {
             _logger.LogInformation("OMF message buffer consumer task stopped. Endpoint: {Endpoint}.", _client.Uri);
         }
+    }
+
+    private Task WaitForMessageAsync()
+    {
+        var wait = _messageAvailable.WaitAsync(TimeSpan.FromMilliseconds(IdleWaitTimeout), _writerCts.Token);
+        _idleWait = wait;
+        return wait;
     }
 
     private async Task ProcessMessageAsync(MessageLease<ISerializedOmfMessage> lease, BackedUpOmfMessageQueue queue)

@@ -14,7 +14,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
-using AdapterFramework.Data.DataModel.Converters;
 
 namespace AdapterFramework.Data.DataModel;
 
@@ -22,7 +21,9 @@ namespace AdapterFramework.Data.DataModel;
 /// An object representing an OMF Data Message schema
 /// https://docs.aveva.com/bundle/omf/page/1283994.html.
 /// </summary>
-[JsonConverter(typeof(PolymorphicWriteOnlyJsonConverter<StreamData>))]
+[JsonDerivedType(typeof(DynamicStreamData))]
+[JsonDerivedType(typeof(StaticStreamData))]
+[JsonDerivedType(typeof(StreamingDataInstance))]
 public abstract class StreamData
 {
     /// <summary>Gets or sets the ID of the type or the container.</summary>
@@ -45,6 +46,5 @@ public abstract class StreamData
     /// </value>
     [JsonPropertyOrder(10)]
     [JsonPropertyName(Tokens.Values)]
-    [JsonConverter(typeof(RequiredPropertyConverter<IEnumerable<object>>))]
     public IEnumerable<object> Values { get; set; }
 }

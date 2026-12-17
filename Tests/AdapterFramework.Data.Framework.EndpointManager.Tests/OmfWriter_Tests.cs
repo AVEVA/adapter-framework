@@ -584,6 +584,18 @@ public class OmfWriter_Tests : IDisposable
     }
 
     [Fact]
+    public void OmfWriter_SendMessage_WakesIdleConsumer()
+    {
+        _testEndpoint.StartListening();
+        Assert.True(SpinWait.SpinUntil(() => _omfWriter.IsWaitingForMessage, TimeToWaitForBufferedRetry));
+
+        const string TestMessage = "testMsg_wakesIdleConsumer";
+        _omfWriter.SendMessage(new SerializedOmfMessage(MessageType.Data, Encoding.UTF8.GetBytes(TestMessage), MessageAction.Create, 1, OmfVersion.Omf12));
+
+        Assert.True(SpinWait.SpinUntil(() => _testEndpoint.NumberOfTimesMessageReceived(TestMessage) == 1, TimeToWaitForBufferedRetry));
+    }
+
+    [Fact]
     public void OmfWriter_SendMessage_Success_CountsResources()
     {
         _testEndpoint.StartListening();

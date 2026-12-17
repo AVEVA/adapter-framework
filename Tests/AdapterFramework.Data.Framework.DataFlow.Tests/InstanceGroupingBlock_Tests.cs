@@ -14,8 +14,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma warning disable CS0618 // Deliberately covers the obsolete Action<Message> constructor overload.
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks.Dataflow;
 using Microsoft.Extensions.Logging;
 using Moq;
 using AdapterFramework.Data.DataModel;
@@ -31,8 +34,6 @@ public class InstanceGroupingBlock_Tests
 {
     private const int WaitTime = 5000;
     private const int SpinWaitTimeout = 5000;
-    private const string TotalInstanceCountFieldName = "_totalInstanceCount";
-    private const string BatchCountFieldName = "_maxBatchCount";
     private const MessageAction DeleteMessageAction = MessageAction.Delete;
 
     private readonly DataMessage _dataMessage = new("StreamId", Classification.Dynamic, new Dictionary<string, string>(), DeleteMessageAction);
@@ -132,7 +133,7 @@ public class InstanceGroupingBlock_Tests
 
         Thread.Sleep(WaitTime);
 
-        var totalInstanceCount = GetFieldValueFromObject(TotalInstanceCountFieldName, block);
+        var totalInstanceCount = Batch(block).Count;
 
         Assert.Equal(count, totalInstanceCount);
         Assert.False(_flushTypesStreamsCalled);
@@ -263,7 +264,7 @@ public class InstanceGroupingBlock_Tests
 
         Thread.Sleep(WaitTime);
 
-        var totalInstanceCount = GetFieldValueFromObject(TotalInstanceCountFieldName, block);
+        var totalInstanceCount = Batch(block).Count;
 
         Assert.Equal(100, totalInstanceCount);
         Assert.False(_flushCalled);
@@ -351,7 +352,7 @@ public class InstanceGroupingBlock_Tests
         Assert.False(_flushCalled);
         Assert.False(_flushTypesStreamsCalled);
 
-        var totalInstanceCount = GetFieldValueFromObject(TotalInstanceCountFieldName, block);
+        var totalInstanceCount = Batch(block).Count;
         Assert.Equal(staticMessageCount, (int)totalInstanceCount);
 
         block.Post(new CommandMessage(true));
@@ -554,7 +555,7 @@ public class InstanceGroupingBlock_Tests
         Assert.False(_flushCalled);
         Assert.False(_flushTypesStreamsCalled);
 
-        var totalInstanceCount = GetFieldValueFromObject(TotalInstanceCountFieldName, block);
+        var totalInstanceCount = Batch(block).Count;
         Assert.Equal(eventMessageCount, (int)totalInstanceCount);
 
         block.Post(new CommandMessage(true));
@@ -691,7 +692,7 @@ public class InstanceGroupingBlock_Tests
         Assert.False(_flushCalled);
         Assert.False(_flushTypesStreamsCalled);
 
-        var totalInstanceCount = GetFieldValueFromObject(TotalInstanceCountFieldName, block);
+        var totalInstanceCount = Batch(block).Count;
         Assert.Equal(relationshipCount, (int)totalInstanceCount);
 
         block.Post(new CommandMessage(true));
@@ -901,7 +902,7 @@ public class InstanceGroupingBlock_Tests
 
         Thread.Sleep(WaitTime);
 
-        var totalInstanceCount = GetFieldValueFromObject(TotalInstanceCountFieldName, block);
+        var totalInstanceCount = Batch(block).Count;
         Assert.Equal(20, (int)totalInstanceCount);
 
         block.Post(new CommandMessage(true));
@@ -943,7 +944,7 @@ public class InstanceGroupingBlock_Tests
         Assert.False(_flushCalled);
         Assert.False(_flushTypesStreamsCalled);
 
-        var totalInstanceCount = GetFieldValueFromObject(TotalInstanceCountFieldName, block);
+        var totalInstanceCount = Batch(block).Count;
         Assert.Equal(1, totalInstanceCount);
 
         block.Post(new CommandMessage(true));
@@ -976,13 +977,13 @@ public class InstanceGroupingBlock_Tests
             int.MaxValue,
             CancellationToken.None);
 
-        var currentBatchCount = GetFieldValueFromObject(BatchCountFieldName, block);
+        var currentBatchCount = Batch(block).MaxBatchCount;
         Assert.Equal(maxBatchCount, currentBatchCount);
 
         block.Post(new StateMessage(desiredBatchCount));
-        Assert.True(SpinWait.SpinUntil(() => (int)GetFieldValueFromObject(BatchCountFieldName, block) == desiredBatchCount, SpinWaitTimeout));
+        Assert.True(SpinWait.SpinUntil(() => Batch(block).MaxBatchCount == desiredBatchCount, SpinWaitTimeout));
 
-        currentBatchCount = GetFieldValueFromObject(BatchCountFieldName, block);
+        currentBatchCount = Batch(block).MaxBatchCount;
         Assert.Equal(desiredBatchCount, currentBatchCount);
     }
 
@@ -1014,6 +1015,98 @@ public class InstanceGroupingBlock_Tests
         Assert.True(SpinWait.SpinUntil(() => _flushCalled, SpinWaitTimeout));
 
         Assert.True(_flushCalled);
+    }
+
+    [Fact]
+    public void InstanceGroupingBlock_Post_StateMessage_AppliesToAlreadyQueuedMessages_Test()
+    {
+        var flushedCounts = new ConcurrentQueue<int>();
+        using var workerBlocked = new ManualResetEventSlim();
+        using var releaseWorker = new ManualResetEventSlim();
+
+        using var block = new InstanceGroupingBlock(
+            new TestLogger(),
+            DataflowBlockOptions.Unbounded,
+            m =>
+            {
+                if (m is InstanceMessage instance)
+                {
+                    using (instance)
+                    {
+                        flushedCounts.Enqueue(instance.StreamingDataTotalCount);
+                    }
+                    workerBlocked.Set();
+                    releaseWorker.Wait(SpinWaitTimeout);
+                }
+            },
+            DummyFlushTypesStreamsAction,
+            5,
+            int.MaxValue,
+            CancellationToken.None);
+
+        for (var i = 0; i < 5; i++)
+        {
+            block.Post(new DataMessage("s1", Classification.Dynamic, i, MessageAction.Default));
+        }
+
+        Assert.True(workerBlocked.Wait(SpinWaitTimeout));
+
+        // Queued behind the backlog, but the new size must already apply to the values ahead of it.
+        for (var i = 0; i < 20; i++)
+        {
+            block.Post(new DataMessage("s1", Classification.Dynamic, i, MessageAction.Default));
+        }
+
+        block.Post(new StateMessage(10));
+        releaseWorker.Set();
+
+        Assert.True(SpinWait.SpinUntil(() => flushedCounts.Count == 3, SpinWaitTimeout));
+        Assert.Equal([5, 10, 10], flushedCounts.ToArray());
+    }
+
+    #endregion
+
+    #region Partition Key Tests
+
+    [Fact]
+    public void InstanceGroupingBlock_Post_PartitionedData_BatchSizeLimitsEachPartition_Test()
+    {
+        const int MaxBatchCount = 10;
+        var flushed = new ConcurrentQueue<(PartitionKey? Key, int Count)>();
+
+        using var block = new InstanceGroupingBlock(
+            new TestLogger(),
+            DataflowBlockOptions.Unbounded,
+            m =>
+            {
+                if (m is InstanceMessage instance)
+                {
+                    using (instance)
+                    {
+                        flushed.Enqueue((instance.PartitionKey, instance.StreamingDataTotalCount));
+                    }
+                }
+            },
+            DummyFlushTypesStreamsAction,
+            MaxBatchCount,
+            int.MaxValue,
+            CancellationToken.None);
+
+        PartitionKey[] keys = [PartitionKey.Key1, PartitionKey.Key2, PartitionKey.Key3, PartitionKey.Key4];
+        for (var i = 0; i < 40; i++)
+        {
+            block.Post(new DataMessage($"s{i}", Classification.Dynamic, i, MessageAction.Default, keys[i % keys.Length]));
+        }
+
+        // Key1 fills first, on the 37th value, and flushes every partition.
+        Assert.True(SpinWait.SpinUntil(() => flushed.Count >= keys.Length, SpinWaitTimeout));
+        var firstFlush = flushed.ToArray();
+        Assert.Equal(10, firstFlush.Single(f => f.Key == PartitionKey.Key1).Count);
+        Assert.All(firstFlush.Where(f => f.Key != PartitionKey.Key1), f => Assert.Equal(9, f.Count));
+
+        block.Post(new CommandMessage(true));
+        Assert.True(SpinWait.SpinUntil(() => flushed.Sum(f => f.Count) == 40, SpinWaitTimeout));
+        Assert.All(flushed.ToArray(), f => Assert.InRange(f.Count, 1, MaxBatchCount));
     }
 
     #endregion
@@ -1082,10 +1175,12 @@ public class InstanceGroupingBlock_Tests
 
     #region Helper Methods
 
+    private static BatchCounter Batch(InstanceGroupingBlock block) => (BatchCounter)GetFieldValueFromObject("_batch", block);
+
     // The flush callback runs before the worker finishes updating its counters, so wait for the expected value.
     private static void AssertTotalInstanceCountEventually(InstanceGroupingBlock block, int expected) =>
         Assert.True(
-            SpinWait.SpinUntil(() => (int)GetFieldValueFromObject(TotalInstanceCountFieldName, block) == expected, SpinWaitTimeout),
+            SpinWait.SpinUntil(() => Batch(block).Count == expected, SpinWaitTimeout),
             $"The total instance count did not reach {expected}.");
 
     private void DummyFlushAction(Message m)
