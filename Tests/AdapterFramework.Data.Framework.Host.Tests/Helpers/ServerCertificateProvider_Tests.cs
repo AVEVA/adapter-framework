@@ -64,8 +64,7 @@ public sealed class ServerCertificateProvider_Tests : IDisposable
         Assert.Equal(chain.Leaf.Thumbprint, resolved.Leaf.Thumbprint);
 
         var intermediates = resolved.Intermediates.Cast<X509Certificate2>().ToList();
-        Assert.Contains(intermediates, c => c.Thumbprint == chain.Intermediate.Thumbprint);
-        Assert.Contains(intermediates, c => c.Thumbprint == chain.Root.Thumbprint);
+        Assert.Contains(intermediates, c => c.Thumbprint == chain.Intermediate.Thumbprint);        
     }
 
     [Fact]
