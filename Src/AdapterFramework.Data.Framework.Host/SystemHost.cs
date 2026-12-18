@@ -18,6 +18,7 @@ using System.IO;
 using System.Net;
 using System.Net.Security;
 using System.Runtime.CompilerServices;
+using System.Security.Authentication;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
@@ -35,6 +36,7 @@ using AdapterFramework.Data.Framework.ConfigurationProvider;
 using AdapterFramework.Data.Framework.Extensions;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Helpers;
+using AdapterFramework.Data.Framework.Host.Https;
 using AdapterFramework.Data.Framework.Logger;
 using AdapterFramework.Data.Framework.Messages.Awaitable;
 using IConfigurationProvider = AdapterFramework.Data.Framework.Abstractions.Configuration.IConfigurationProvider;
@@ -52,6 +54,7 @@ public static class SystemHost
     private static LogManager _logManager;
     private static ILogger _systemLogger;
     private static ILogger _aspNetLogger;
+    private static HttpsServerCertificateRuntimeState _httpsServerCertificateRuntimeState;
 
     public static bool EnforceBetaTimeout { get; private set; }
 
@@ -91,7 +94,7 @@ public static class SystemHost
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
         _logManager = new LogManager(configurationProvider);
-        _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
+        _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);        
 
         if (_configuration == null)
         {
@@ -142,6 +145,11 @@ public static class SystemHost
             _aspNetLogger?.LogCritical(ex, "Unexpected exception occurred.");
             throw;
         }
+        finally
+        {
+            _httpsServerCertificateRuntimeState?.Dispose();
+            _httpsServerCertificateRuntimeState = null;
+        }
     }
 
     private static IHostBuilder CreateHostBuilder(string[] args)
@@ -161,6 +169,8 @@ public static class SystemHost
             }
 
             BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, hostNames.FQDN ?? hostNames.ShortName, Port);
+            _httpsServerCertificateRuntimeState = new HttpsServerCertificateRuntimeState(_configuration, hostNames, _systemLogger);
+            _httpsServerCertificateRuntimeState.Start();
         }
         catch (Exception e)
         {            
@@ -197,27 +207,24 @@ public static class SystemHost
                 {
                     serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
 
-                    ServerCertificateSettings serverCertificateSettings = null;
-                    CertificateRotationState certRotationState = null;
-
-                    try
-                    {
-                        serverCertificateSettings = EdgeSystemHelper.GetServerCertificateSettings(_configuration);
-                        certRotationState = CertificateRotationState.Initialize(serverCertificateSettings, hostNames, _systemLogger);
-                    }
-                    catch (Exception e)
-                    {
-                        throw new HostInitializationException("Failed to load the HTTPS server certificate.", e);
-                    }
-
                     serverOptions.Listen(bindAddress, Port, listenOptions =>
                     {
                         listenOptions.UseHttps(new TlsHandshakeCallbackOptions
                         {
-                            OnConnection = _ => ValueTask.FromResult(new SslServerAuthenticationOptions
+                            OnConnection = static _ =>
                             {
-                                ServerCertificateContext = certRotationState.GetCurrentContext()
-                            })
+                                var context = _httpsServerCertificateRuntimeState?.GetActiveContext();
+                                if (context is null)
+                                {   
+                                    throw new AuthenticationException("Server certificate context is null. No valid server certificate is available.");
+                                }
+                                
+                                return new ValueTask<SslServerAuthenticationOptions>(
+                                    new SslServerAuthenticationOptions
+                                    {
+                                        ServerCertificateContext = context,
+                                    });
+                            }
                         });
 
                         listenOptions.Protocols = HttpProtocols.Http1;

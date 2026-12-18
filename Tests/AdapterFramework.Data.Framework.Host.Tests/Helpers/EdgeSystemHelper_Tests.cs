@@ -100,8 +100,8 @@ public class EdgeSystemHelper_Tests
     [Theory]
     [InlineData("::1")]
     [InlineData("address.invalid")]
-    [InlineData("1.2.3.4.5")]    
-    [InlineData("256.0.0.1")]    
+    [InlineData("1.2.3.4.5")]
+    [InlineData("256.0.0.1")]
     public void GetBindAddress_InvalidAddresses_Throws(string bindAddress)
     {
         var configuration = CreateConfiguration("1", bindAddress: bindAddress);
@@ -115,7 +115,7 @@ public class EdgeSystemHelper_Tests
     [Theory]
     [InlineData(ConfigurationConstants.MinPortNumber)]
     [InlineData(ConfigurationConstants.MaxPortNumber)]
-    [InlineData(5656)]    
+    [InlineData(5656)]
     public void GetHttpsPort_ValidPortNumber_ReturnsConfiguredValue(int httpsPort)
     {
         var configuration = CreateConfiguration("1", "0.0.0.0", httpsPort: httpsPort);
@@ -133,7 +133,7 @@ public class EdgeSystemHelper_Tests
     public void GetHttpsPort_InvalidPortNumber_Throws(int httpsPort)
     {
         var configuration = CreateConfiguration("1", "0.0.0.0", httpsPort: httpsPort);
-        
+
         Assert.Throws<InvalidOperationException>(() => EdgeSystemHelper.GetHttpsPort(configuration));
     }
 
@@ -176,10 +176,11 @@ public class EdgeSystemHelper_Tests
 
     private static IConfiguration CreateConfiguration(string maxActiveScopes, string bindAddress = "0.0.0.0", int httpsPort = 5590) =>
         new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string> { 
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
                 [ConfigurationConstants.MaxActiveAwaitableScopesKey] = maxActiveScopes,
                 [ConfigurationConstants.ApplicationBindAddressKey] = bindAddress,
-                [ConfigurationConstants.ApplicationPortKey] = httpsPort.ToString(CultureInfo.InvariantCulture),    
+                [ConfigurationConstants.ApplicationPortKey] = httpsPort.ToString(CultureInfo.InvariantCulture),
             })
             .Build();
 }

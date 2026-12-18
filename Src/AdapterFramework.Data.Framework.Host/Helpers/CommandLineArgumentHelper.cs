@@ -37,7 +37,7 @@ internal class CommandLineArgumentHelper
         }
 
         configurationBuilder.SetBasePath(baseDirectoryName);
-        configurationBuilder.AddJsonFile(GetAppSettingsFileName(arguments), optional: false, reloadOnChange: false);
+        configurationBuilder.AddJsonFile(GetAppSettingsFileName(arguments), optional: false, reloadOnChange: true);
 
         var jsonConfig = configurationBuilder.Build();
         applicationDataDir = jsonConfig[ConfigurationConstants.ApplicationDataDirectoryKey];

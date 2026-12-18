@@ -39,7 +39,7 @@ public static class EdgeSystemHelper
             Environment.Exit(0);
         }
     }
-    
+
     internal static IPAddress GetBindAddress(IConfiguration configuration)
     {
         var bindAddress = configuration.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey);

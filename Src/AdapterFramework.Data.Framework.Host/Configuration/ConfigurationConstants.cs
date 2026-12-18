@@ -22,6 +22,7 @@ internal static class ConfigurationConstants
     internal const string ApplicationHttpsSettingsKey = "ApplicationSettings:Https";
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
+    internal const string HttpsServerCertificateSection = "ApplicationSettings:Https:ServerCertificate";
     internal const string ServerCertificateSelectionModeKey = "ApplicationSettings:Https:ServerCertificate:SelectionMode";
     internal const string ServerCertificateStoreLocationKey = "ApplicationSettings:Https:ServerCertificate:StoreLocation";
     internal const string ServerCertificateStoreNameKey = "ApplicationSettings:Https:ServerCertificate:StoreName";
