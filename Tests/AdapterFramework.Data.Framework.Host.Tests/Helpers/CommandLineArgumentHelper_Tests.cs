@@ -57,13 +57,30 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [InlineData(TestAppDataDirectory, "65535", "  ")]
     internal void CreateConfiguration_InvalidArguments_Test(string dataDirectoryArgument, string portArgument, string machineNameArgument)
     {
-        var argumentList = new List<string>();
-        argumentList.Add($"{AppDataDirectoryKeyword}{dataDirectoryArgument}");
-        argumentList.Add($"{PortKeyword}{portArgument}");
-        argumentList.Add($"{DeviceNameKeyword}{machineNameArgument}");
-        var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error);
-        Assert.NotEmpty(error);
-        Assert.Null(config);
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var portFromFile = "4567";
+            var dataDirectoryFromFile = "Adapters/Platform";
+            var appSettingsFileContent = CreateAppSettingsContent(portFromFile, dataDirectoryFromFile);
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var argumentList = new List<string>();
+            argumentList.Add($"{AppDataDirectoryKeyword}{dataDirectoryArgument}");
+            argumentList.Add($"{PortKeyword}{portArgument}");
+            argumentList.Add($"{DeviceNameKeyword}{machineNameArgument}");
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _);
+            Assert.NotEmpty(error);
+            Assert.Null(config);
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
     }
 
     [Theory]
@@ -76,7 +93,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     // Thumbprint with invalid store location
     [InlineData("--httpscertthumbprint:ABCDEF1234567890ABCDEF1234567890ABCDEF12", null, null, "--httpscertstorelocation:InvalidStoreLocation", null)]
     // Thumbprint with empty store location
-    [InlineData("--httpscertthumbprint:ABCDEF1234567890ABCDEF1234567890ABCDEF12", null, null, "--httpscertstorelocation:", null)]    
+    [InlineData("--httpscertthumbprint:ABCDEF1234567890ABCDEF1234567890ABCDEF12", null, null, "--httpscertstorelocation:", null)]
     // Thumbprint with invalid store name
     [InlineData("--httpscertthumbprint:ABCDEF1234567890ABCDEF1234567890ABCDEF12", null, null, null, "--httpscertstorename:InvalidStoreName")]
     // Thumbprint with empty store name
@@ -100,48 +117,65 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     // Key path empty value
     [InlineData(null, "--httpscertpath:/tmp/cert.pem", "--httpscertkeypath:", null, null)]
     internal void CreateConfiguration_InvalidServerCertificateArguments_Test(
-        string thumbprintArgument,        
+        string thumbprintArgument,
         string certPathArgument,
         string certKeyPathArgument,
         string storeLocationArgument,
         string storeNameArgument,
         string validationModeArgument = null)
     {
-        var argumentList = new List<string>();
-
-        if (thumbprintArgument is not null)
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
         {
-            argumentList.Add(thumbprintArgument);
-        }
-                
-        if (storeLocationArgument is not null)
-        {
-            argumentList.Add(storeLocationArgument);
-        }
+            var portFromFile = "4567";
+            var dataDirectoryFromFile = "Adapters/Platform";
+            var appSettingsFileContent = CreateAppSettingsContent(portFromFile, dataDirectoryFromFile);
 
-        if (storeNameArgument is not null)
-        {
-            argumentList.Add(storeNameArgument);
-        }
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
 
-        if (certKeyPathArgument is not null)
-        {
-            argumentList.Add(certKeyPathArgument);
-        }
+            var argumentList = new List<string>();
 
-        if (certPathArgument is not null)
-        {
-            argumentList.Add(certPathArgument);
-        }
+            if (thumbprintArgument is not null)
+            {
+                argumentList.Add(thumbprintArgument);
+            }
 
-        if (validationModeArgument is not null)
-        {
-            argumentList.Add(validationModeArgument);
-        }
+            if (storeLocationArgument is not null)
+            {
+                argumentList.Add(storeLocationArgument);
+            }
 
-        var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error);
-        Assert.NotEmpty(error);
-        Assert.Null(config);
+            if (storeNameArgument is not null)
+            {
+                argumentList.Add(storeNameArgument);
+            }
+
+            if (certKeyPathArgument is not null)
+            {
+                argumentList.Add(certKeyPathArgument);
+            }
+
+            if (certPathArgument is not null)
+            {
+                argumentList.Add(certPathArgument);
+            }
+
+            if (validationModeArgument is not null)
+            {
+                argumentList.Add(validationModeArgument);
+            }
+
+            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error, out var _);
+            Assert.NotEmpty(error);
+            Assert.Null(config);
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
     }
 
     [Theory]
@@ -153,33 +187,54 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [InlineData(null, null, "--httpshstsincludesubdomains:", null)]
     [InlineData(null, null, null, "--httpshstspreload:t")]
     [InlineData(null, null, null, "--httpshstspreload:")]
-    internal void CreateConfiguration_InvalidHstsArguments_Test(string hstsEnabledArgument, string hstsMaxAgeDaysArgument, string hstsIncludeSubdomainsArgument, string hstsPreloadArgument)
+    internal void CreateConfiguration_InvalidHstsArguments_Test(
+        string hstsEnabledArgument, 
+        string hstsMaxAgeDaysArgument, 
+        string hstsIncludeSubdomainsArgument, 
+        string hstsPreloadArgument)
     {
-        var argumentList = new List<string>();
-
-        if (hstsEnabledArgument != null)
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
         {
-            argumentList.Add(hstsEnabledArgument);
-        }
+            var portFromFile = "4567";
+            var dataDirectoryFromFile = "Adapters/Platform";
+            var appSettingsFileContent = CreateAppSettingsContent(portFromFile, dataDirectoryFromFile);
 
-        if (hstsMaxAgeDaysArgument != null)
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var argumentList = new List<string>();
+
+            if (hstsEnabledArgument != null)
+            {
+                argumentList.Add(hstsEnabledArgument);
+            }
+
+            if (hstsMaxAgeDaysArgument != null)
+            {
+                argumentList.Add(hstsMaxAgeDaysArgument);
+            }
+
+            if (hstsIncludeSubdomainsArgument != null)
+            {
+                argumentList.Add(hstsIncludeSubdomainsArgument);
+            }
+
+            if (hstsPreloadArgument != null)
+            {
+                argumentList.Add(hstsPreloadArgument);
+            }
+
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _);
+            Assert.NotEmpty(error);
+            Assert.Null(config);
+        }
+        finally
         {
-            argumentList.Add(hstsMaxAgeDaysArgument);
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
         }
-
-        if (hstsIncludeSubdomainsArgument != null)
-        {
-            argumentList.Add(hstsIncludeSubdomainsArgument);
-        }
-
-        if (hstsPreloadArgument != null)
-        {
-            argumentList.Add(hstsPreloadArgument);
-        }
-
-        var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error);
-        Assert.NotEmpty(error);
-        Assert.Null(config);
     }
 
     [Theory]
@@ -215,7 +270,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add($"{DeviceNameKeyword.ToUpperInvariant()}{machineNameArgument}");
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _);
             Assert.Null(error);
             Assert.NotNull(config);
 
@@ -314,7 +369,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(validationModeArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _);
             Assert.Null(error);
             Assert.NotNull(config);
 
@@ -365,7 +420,11 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [InlineData("--httpshstsenabled:True", "--httpshstsmaxagedays:1", "--httpshstsincludesubdomains:False", "--httpshstspreload:False")]
     [InlineData("--httpshstsenabled:true", null, null, null)]
     [InlineData("--httpshstsenabled:false", null, null, null)]
-    internal void CreateConfiguration_ValidHstsArguments_Test(string hstsEnabledArgument, string hstsMaxAgeDaysArgument, string hstsIncludeSubdomainsArgument, string hstsPreloadArgument)
+    internal void CreateConfiguration_ValidHstsArguments_Test(
+        string hstsEnabledArgument, 
+        string hstsMaxAgeDaysArgument, 
+        string hstsIncludeSubdomainsArgument, 
+        string hstsPreloadArgument)
     {
         var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
         try
@@ -397,7 +456,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(hstsPreloadArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _);
             Assert.Null(error);
             Assert.NotNull(config);
 
