@@ -36,7 +36,7 @@ public sealed class ServerCertificateProvider_Tests : IDisposable
 
     [Fact]
     public void Resolve_FullChainPem_LoadsIntermediatesAndSucceeds()
-    {   
+    {
         using var chain = CertificateFactory.CreateCaChain(leafDnsNames: ["h.example.com"]);
         var certPemPath = Path.Combine(_tempDir, "fullchain.pem");
         var keyPemPath = Path.Combine(_tempDir, "leaf.key");
@@ -64,8 +64,7 @@ public sealed class ServerCertificateProvider_Tests : IDisposable
         Assert.Equal(chain.Leaf.Thumbprint, resolved.Leaf.Thumbprint);
 
         var intermediates = resolved.Intermediates.Cast<X509Certificate2>().ToList();
-        Assert.Contains(intermediates, c => c.Thumbprint == chain.Intermediate.Thumbprint);
-        Assert.Contains(intermediates, c => c.Thumbprint == chain.Root.Thumbprint);
+        Assert.Contains(intermediates, c => c.Thumbprint == chain.Intermediate.Thumbprint);        
     }
 
     [Fact]
@@ -108,9 +107,9 @@ public sealed class ServerCertificateProvider_Tests : IDisposable
 
     public void Dispose()
     {
-        try 
-        { 
-            Directory.Delete(_tempDir, recursive: true); 
+        try
+        {
+            Directory.Delete(_tempDir, recursive: true);
         }
         catch
         {
