@@ -25,8 +25,9 @@ namespace AdapterFramework.Data.Framework.Host.Helpers;
 
 internal class CommandLineArgumentHelper
 {
-    internal static IConfiguration CreateConfiguration(string[] arguments, out string errorMessage)
+    internal static IConfiguration CreateConfiguration(string[] arguments, out string errorMessage, out string applicationDataDir)
     {
+        applicationDataDir = null;
         var configurationBuilder = new ConfigurationBuilder();
         var baseDirectoryName = Path.GetDirectoryName(AppContext.BaseDirectory);
         if (string.IsNullOrWhiteSpace(baseDirectoryName))
@@ -37,6 +38,9 @@ internal class CommandLineArgumentHelper
 
         configurationBuilder.SetBasePath(baseDirectoryName);
         configurationBuilder.AddJsonFile(GetAppSettingsFileName(arguments), optional: false, reloadOnChange: false);
+
+        var jsonConfig = configurationBuilder.Build();
+        applicationDataDir = jsonConfig[ConfigurationConstants.ApplicationDataDirectoryKey];
 
         var configurationValueOverride = new Dictionary<string, string>();
         bool certPathsSet = false;
@@ -51,6 +55,7 @@ internal class CommandLineArgumentHelper
                 }
 
                 configurationValueOverride[ConfigurationConstants.ApplicationDataDirectoryKey] = applicationDataDirectory;
+                applicationDataDir = applicationDataDirectory;
             }
 
             if (argument.Contains(ConfigurationConstants.ApplicationPortParameter, StringComparison.InvariantCultureIgnoreCase))
