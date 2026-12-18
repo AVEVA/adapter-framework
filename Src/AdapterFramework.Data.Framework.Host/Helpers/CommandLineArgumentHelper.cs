@@ -16,15 +16,18 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Configuration;
 using AdapterFramework.Data.Framework.Host.Configuration;
+using System.Linq;
 
 namespace AdapterFramework.Data.Framework.Host.Helpers;
 
 internal class CommandLineArgumentHelper
 {
-    internal static IConfiguration CreateConfiguration(string[] arguments, out string errorMessage)
+    internal static IConfiguration CreateConfiguration(string[] arguments, out string errorMessage, out string applicationDataDir)
     {
+        applicationDataDir = null;
         var configurationBuilder = new ConfigurationBuilder();
         var baseDirectoryName = Path.GetDirectoryName(AppContext.BaseDirectory);
         if (string.IsNullOrWhiteSpace(baseDirectoryName))
@@ -36,7 +39,12 @@ internal class CommandLineArgumentHelper
         configurationBuilder.SetBasePath(baseDirectoryName);
         configurationBuilder.AddJsonFile(GetAppSettingsFileName(arguments), optional: false, reloadOnChange: true);
 
+        var jsonConfig = configurationBuilder.Build();
+        applicationDataDir = jsonConfig[ConfigurationConstants.ApplicationDataDirectoryKey];
+
         var configurationValueOverride = new Dictionary<string, string>();
+        bool certPathsSet = false;
+
         foreach (var argument in arguments)
         {
             if (argument.Contains(ConfigurationConstants.ApplicationDataDirectoryParameter, StringComparison.InvariantCultureIgnoreCase))
@@ -47,6 +55,7 @@ internal class CommandLineArgumentHelper
                 }
 
                 configurationValueOverride[ConfigurationConstants.ApplicationDataDirectoryKey] = applicationDataDirectory;
+                applicationDataDir = applicationDataDirectory;
             }
 
             if (argument.Contains(ConfigurationConstants.ApplicationPortParameter, StringComparison.InvariantCultureIgnoreCase))
@@ -71,6 +80,118 @@ internal class CommandLineArgumentHelper
                 }
 
                 configurationValueOverride[ConfigurationConstants.DeviceNameKey] = deviceName;
+            }
+
+            if (argument.Contains(ConfigurationConstants.ServerCertificateThumbprintParameter, StringComparison.InvariantCultureIgnoreCase))
+            {
+                if (!TryGetStringArgumentValue(argument, ConfigurationConstants.ServerCertificateThumbprintParameter, out var thumbprint, out errorMessage))
+                {
+                    return null;
+                }
+
+                if (arguments.Any(arg => arg.Contains(ConfigurationConstants.ServerCertificatePathParameter, StringComparison.InvariantCultureIgnoreCase))
+                    || arguments.Any(arg => arg.Contains(ConfigurationConstants.ServerCertificateKeyPathParameter, StringComparison.InvariantCultureIgnoreCase)))
+                {
+
+                    errorMessage = $"Invalid startup arguments. The thumbprint cannot be specified when the certificate path or key path is specified.";
+                    return null;
+                }
+
+                thumbprint = ServerCertificateProvider.NormalizeThumbprint(thumbprint);
+                if (thumbprint.Length != ConfigurationConstants.CertificateThumbprintLength)
+                {
+                    errorMessage = $"Invalid value \"{thumbprint}\" provided for startup argument {ConfigurationConstants.ServerCertificateThumbprintParameter}. The thumbprint must be {ConfigurationConstants.CertificateThumbprintLength} characters long.";
+                    return null;
+                }
+
+                if (!ValidateCertificateStoreLocation(arguments, configurationValueOverride, out errorMessage))
+                {
+                    return null;
+                }
+
+                if (!ValidateCertificateStoreName(arguments, configurationValueOverride, out errorMessage))
+                {
+                    return null;
+                }
+
+                configurationValueOverride[ConfigurationConstants.ServerCertificateSelectionModeKey] = CertificateSelectionMode.Store.ToString();
+                configurationValueOverride[ConfigurationConstants.ServerCertificateThumbprintKey] = thumbprint;
+            }
+
+            if ((argument.Contains(ConfigurationConstants.ServerCertificatePathParameter, StringComparison.InvariantCultureIgnoreCase)
+                || argument.Contains(ConfigurationConstants.ServerCertificateKeyPathParameter, StringComparison.InvariantCultureIgnoreCase))
+                && !certPathsSet)
+            {
+                var pathArgument = arguments.FirstOrDefault(arg => arg.Contains(ConfigurationConstants.ServerCertificatePathParameter, StringComparison.InvariantCultureIgnoreCase));
+                var keyPathArgument = arguments.FirstOrDefault(arg => arg.Contains(ConfigurationConstants.ServerCertificateKeyPathParameter, StringComparison.InvariantCultureIgnoreCase));
+
+                if (pathArgument == null || keyPathArgument == null)
+                {
+                    errorMessage = $"Invalid startup arguments. The certificate path must be specified along with the certificate key path.";
+                    return null;
+                }
+
+                if (!TryGetStringArgumentValue(pathArgument, ConfigurationConstants.ServerCertificatePathParameter, out var certificatePath, out errorMessage))
+                {
+                    return null;
+                }
+
+                if (!TryGetStringArgumentValue(keyPathArgument, ConfigurationConstants.ServerCertificateKeyPathParameter, out var certificateKeyPath, out errorMessage))
+                {
+                    return null;
+                }
+
+                configurationValueOverride[ConfigurationConstants.ServerCertificateSelectionModeKey] = CertificateSelectionMode.Path.ToString();
+                configurationValueOverride[ConfigurationConstants.ServerCertificatePathKey] = certificatePath;
+                configurationValueOverride[ConfigurationConstants.ServerCertificateKeyPathKey] = certificateKeyPath;
+                certPathsSet = true;
+            }
+
+            if (argument.Contains(ConfigurationConstants.ServerCertificateValidationModeParameter, StringComparison.InvariantCultureIgnoreCase))
+            {
+                if (!TryGetStringArgumentValue(argument, ConfigurationConstants.ServerCertificateValidationModeParameter, out var validationModeString, out errorMessage))
+                {
+                    return null;
+                }
+
+                if (!Enum.TryParse(validationModeString, ignoreCase: true, out CertificateValidationMode _))
+                {
+                    errorMessage = $"Invalid value '{validationModeString}' provided for startup argument {ConfigurationConstants.ServerCertificateValidationModeParameter}.";
+                    return null;
+                }
+
+                configurationValueOverride[ConfigurationConstants.ServerCertificateValidationModeKey] = validationModeString;
+            }
+
+            if (!ValidateBooleanArgument(arguments, ConfigurationConstants.HstsEnabledParameter, ConfigurationConstants.HstsEnabledKey, configurationValueOverride, out errorMessage))
+            {  
+                return null;               
+            }
+
+            if (!ValidateBooleanArgument(arguments, ConfigurationConstants.HstsIncludeSubdomainsParameter, ConfigurationConstants.HstsIncludeSubdomainsKey, configurationValueOverride, out errorMessage))
+            {
+                return null;
+            }
+
+            if (!ValidateBooleanArgument(arguments, ConfigurationConstants.HstsPreloadParameter, ConfigurationConstants.HstsPreloadKey, configurationValueOverride, out errorMessage))
+            {
+                return null;
+            }
+
+            if (argument.Contains(ConfigurationConstants.HstsMaxAgeDaysParameter, StringComparison.InvariantCultureIgnoreCase))
+            {
+                if (!TryGetStringArgumentValue(argument, ConfigurationConstants.HstsMaxAgeDaysParameter, out var hstsMaxAgeDaysString, out errorMessage))
+                {
+                    return null;
+                }
+
+                if (!int.TryParse(hstsMaxAgeDaysString, out var _))
+                {
+                    errorMessage = $"Invalid value '{hstsMaxAgeDaysString}' provided for startup argument {ConfigurationConstants.HstsMaxAgeDaysParameter}. The value must be an integer.";
+                    return null;
+                }
+
+                configurationValueOverride[ConfigurationConstants.HstsMaxAgeDaysKey] = hstsMaxAgeDaysString;
             }
         }
 
@@ -111,5 +232,81 @@ internal class CommandLineArgumentHelper
         }
 
         return appSettingsFile;
+    }
+
+    private static bool ValidateCertificateStoreLocation(string[] arguments, Dictionary<string, string> configurationValueOverride, out string errorMessage)
+    {
+        errorMessage = null;
+        var storeLocationArgument = arguments.FirstOrDefault(arg => arg.Contains(ConfigurationConstants.ServerCertificateStoreLocationParameter, StringComparison.InvariantCultureIgnoreCase));
+
+        if (storeLocationArgument == null)
+        {
+            configurationValueOverride[ConfigurationConstants.ServerCertificateStoreLocationKey] = StoreLocation.LocalMachine.ToString();
+            return true;
+        }
+                
+        if (!TryGetStringArgumentValue(storeLocationArgument, ConfigurationConstants.ServerCertificateStoreLocationParameter, out var storeLocation, out errorMessage))
+        {
+            return false;
+        }
+
+        if (!Enum.TryParse(storeLocation, ignoreCase: true, out StoreLocation _))
+        {
+            errorMessage = $"Invalid value \"{storeLocation}\" provided for startup argument {ConfigurationConstants.ServerCertificateStoreLocationParameter}.";
+            return false;
+        }
+
+        configurationValueOverride[ConfigurationConstants.ServerCertificateStoreLocationKey] = storeLocation;        
+        return true;
+    }
+
+    private static bool ValidateCertificateStoreName(string[] arguments, Dictionary<string, string> configurationValueOverride, out string errorMessage)
+    {
+        errorMessage = null;
+        var storeNameArgument = arguments.FirstOrDefault(arg => arg.Contains(ConfigurationConstants.ServerCertificateStoreNameParameter, StringComparison.InvariantCultureIgnoreCase));
+
+        if (storeNameArgument == null)
+        {
+            configurationValueOverride[ConfigurationConstants.ServerCertificateStoreNameKey] = StoreName.My.ToString();
+            return true;
+        }
+
+        if (!TryGetStringArgumentValue(storeNameArgument, ConfigurationConstants.ServerCertificateStoreNameParameter, out var storeName, out errorMessage))
+        {
+            return false;
+        }
+
+        if (!Enum.TryParse(storeName, ignoreCase: true, out StoreName _))
+        {
+            errorMessage = $"Invalid value \"{storeName}\" provided for startup argument {ConfigurationConstants.ServerCertificateStoreNameParameter}.";
+            return false;
+        }
+
+        configurationValueOverride[ConfigurationConstants.ServerCertificateStoreNameKey] = storeName;
+        return true;
+    }
+
+    private static bool ValidateBooleanArgument(string[] arguments, string argumentParameter, string argumentKey, Dictionary<string, string> configurationValueOverride, out string errorMessage)
+    {
+        errorMessage = null;
+        var argument = arguments.FirstOrDefault(arg => arg.Contains(argumentParameter, StringComparison.InvariantCultureIgnoreCase));
+
+        if (argument != null)
+        {
+            if (!TryGetStringArgumentValue(argument, argumentParameter, out var argumentValueString, out errorMessage))
+            {
+                return false;
+            }
+
+            if (!bool.TryParse(argumentValueString, out var _))
+            {
+                errorMessage = $"Invalid value '{argumentValueString}' provided for startup argument {argumentParameter}. The value must be either 'true' or 'false', case-insensitive.";
+                return false;
+            }
+
+            configurationValueOverride[argumentKey] = argumentValueString;
+        }
+
+        return true;
     }
 }

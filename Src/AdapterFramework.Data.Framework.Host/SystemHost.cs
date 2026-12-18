@@ -83,20 +83,26 @@ public static class SystemHost
         BetaTimeoutDate = betaTimeoutDate;
         OmfVersion = omfVersion;
 
-        _configuration = CommandLineArgumentHelper.CreateConfiguration(args, out var configErrorMessage);
-        if (_configuration == null)
+        _configuration = CommandLineArgumentHelper.CreateConfiguration(args, out var configErrorMessage, out string applicationDataDir);
+        if (string.IsNullOrWhiteSpace(applicationDataDir))
         {
-            Console.WriteLine(configErrorMessage);
-            return;
+            Console.WriteLine($"ApplicationDataDirectory is not configured. {configErrorMessage}");
+            Environment.Exit(1);
         }
 
-        ApplicationDataDirectory = _configuration.GetValue<string>(ConfigurationConstants.ApplicationDataDirectoryKey);
-        MachineName = _configuration.GetValue<string>(ConfigurationConstants.DeviceNameKey) ?? SystemInformationResolver.GetMachineName();
-
+        ApplicationDataDirectory = applicationDataDir;
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
         _logManager = new LogManager(configurationProvider);
         _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);        
+
+        if (_configuration == null)
+        {
+            _systemLogger.LogCritical(configErrorMessage);
+            Environment.Exit(1);
+        }
+
+        MachineName = _configuration.GetValue<string>(ConfigurationConstants.DeviceNameKey) ?? SystemInformationResolver.GetMachineName();
 
         try
         {
@@ -133,7 +139,7 @@ public static class SystemHost
             {
                 // We don't want to restart in this case, so the exception is only logged.
                 _aspNetLogger?.LogCritical(ex.InnerException, "Specified port is already in use.");
-                return;
+                Environment.Exit(1);
             }
 
             _aspNetLogger?.LogCritical(ex, "Unexpected exception occurred.");

@@ -509,13 +509,13 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
     private CertificateConfigurationSnapshot ReadConfigurationSnapshot()
     {
         return new CertificateConfigurationSnapshot(
-            _configuration[ConfigurationConstants.HttpsServerCertificateSelectionModeKey],
-            _configuration[ConfigurationConstants.HttpsServerCertificateThumbprintKey],
-            _configuration[ConfigurationConstants.HttpsServerCertificatePathKey],
-            _configuration[ConfigurationConstants.HttpsServerCertificateKeyPathKey],
-            _configuration[ConfigurationConstants.HttpsServerCertificateStoreNameKey],
-            _configuration[ConfigurationConstants.HttpsServerCertificateStoreLocationKey],
-            _configuration[ConfigurationConstants.HttpsServerCertificateValidationModeKey]);
+            _configuration[ConfigurationConstants.ServerCertificateSelectionModeKey],
+            _configuration[ConfigurationConstants.ServerCertificateThumbprintKey],
+            _configuration[ConfigurationConstants.ServerCertificatePathKey],
+            _configuration[ConfigurationConstants.ServerCertificateKeyPathKey],
+            _configuration[ConfigurationConstants.ServerCertificateStoreNameKey],
+            _configuration[ConfigurationConstants.ServerCertificateStoreLocationKey],
+            _configuration[ConfigurationConstants.ServerCertificateValidationModeKey]);
     }
 
     private static string FormatSelector(ServerCertificateSettings configuration)
