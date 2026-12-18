@@ -130,7 +130,7 @@ public static class SystemHost
             {
                 // We don't want to restart in this case, so the exception is only logged.
                 _aspNetLogger?.LogCritical(ex.InnerException, "Specified port is already in use.");
-                return;
+                Environment.Exit(1);
             }
 
             _aspNetLogger?.LogCritical(ex, "Unexpected exception occurred.");

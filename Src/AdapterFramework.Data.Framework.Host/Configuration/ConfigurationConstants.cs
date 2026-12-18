@@ -22,6 +22,17 @@ internal static class ConfigurationConstants
     internal const string ApplicationHttpsSettingsKey = "ApplicationSettings:Https";
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
+    internal const string ServerCertificateSelectionModeKey = "ApplicationSettings:Https:ServerCertificate:SelectionMode";
+    internal const string ServerCertificateStoreLocationKey = "ApplicationSettings:Https:ServerCertificate:StoreLocation";
+    internal const string ServerCertificateStoreNameKey = "ApplicationSettings:Https:ServerCertificate:StoreName";
+    internal const string ServerCertificateThumbprintKey = "ApplicationSettings:Https:ServerCertificate:Thumbprint";
+    internal const string ServerCertificatePathKey = "ApplicationSettings:Https:ServerCertificate:Path";
+    internal const string ServerCertificateKeyPathKey = "ApplicationSettings:Https:ServerCertificate:KeyPath";
+    internal const string ServerCertificateValidationModeKey = "ApplicationSettings:Https:ServerCertificate:ValidationMode";
+    internal const string HstsEnabledKey = "ApplicationSettings:Https:ServerCertificate:Hsts:Enabled";
+    internal const string HstsMaxAgeDaysKey = "ApplicationSettings:Https:ServerCertificate:Hsts:Maxagedays";
+    internal const string HstsIncludeSubdomainsKey = "ApplicationSettings:Https:ServerCertificate:Hsts:Includesubdomains";
+    internal const string HstsPreloadKey = "ApplicationSettings:Https:ServerCertificate:Hsts:Preload";
     internal const string DefaultAppSettingsFileName = "appsettings.json";
     internal const string AppSettingsFileTemplate = "appsettings.{0}.json";
     internal const string DefaultInstanceId = "1";
@@ -29,9 +40,19 @@ internal static class ConfigurationConstants
     internal const string ApplicationPortParameter = "--port:";
     internal const string DeviceNameParameter = "--devicename:";
     internal const string InstanceParameter = "--instance:";
-
+    internal const string ServerCertificateStoreLocationParameter = "--httpscertstorelocation:";
+    internal const string ServerCertificateStoreNameParameter = "--httpscertstorename:";    
+    internal const string ServerCertificateThumbprintParameter = "--httpscertthumbprint:";
+    internal const string ServerCertificatePathParameter = "--httpscertpath:";
+    internal const string ServerCertificateKeyPathParameter = "--httpscertkeypath:";
+    internal const string ServerCertificateValidationModeParameter = "--httpscertvalidationmode:";
+    internal const string HstsEnabledParameter = "--httpshstsenabled:";
+    internal const string HstsMaxAgeDaysParameter = "--httpshstsmaxagedays:";
+    internal const string HstsIncludeSubdomainsParameter = "--httpshstsincludesubdomains:";
+    internal const string HstsPreloadParameter = "--httpshstspreload:";
     internal const string BaseUri = "https://{0}:{1}";
 
     internal const int MinPortNumber = 1024;
     internal const int MaxPortNumber = 49151;
+    internal const int CertificateThumbprintLength = 40;
 }
