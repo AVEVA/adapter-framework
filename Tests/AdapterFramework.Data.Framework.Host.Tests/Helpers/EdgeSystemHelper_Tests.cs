@@ -174,6 +174,48 @@ public class EdgeSystemHelper_Tests
         Assert.Equal(CertificateValidationMode.Strict, settings.ValidationMode);
     }
 
+    [Fact]
+    public void GetHstsSettings_SectionMissing_UsesDefaults()
+    {
+        var settings = EdgeSystemHelper.GetHstsSettings(new ConfigurationBuilder().Build());
+
+        Assert.True(settings.Enabled);
+        Assert.Equal(1, settings.MaxAgeDays);
+        Assert.False(settings.IncludeSubDomains);
+        Assert.False(settings.Preload);
+    }
+
+    [Fact]
+    public void GetHstsSettings_ValuesConfigured_Bind()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                [ConfigurationConstants.ApplicationHstsSettingsKey + ":Enabled"] = "false",
+                [ConfigurationConstants.HstsMaxAgeDaysKey] = "365",
+                [ConfigurationConstants.ApplicationHstsSettingsKey + ":IncludeSubDomains"] = "true",
+                [ConfigurationConstants.ApplicationHstsSettingsKey + ":Preload"] = "true",
+            })
+            .Build();
+
+        var settings = EdgeSystemHelper.GetHstsSettings(configuration);
+
+        Assert.False(settings.Enabled);
+        Assert.Equal(365, settings.MaxAgeDays);
+        Assert.True(settings.IncludeSubDomains);
+        Assert.True(settings.Preload);
+    }
+
+    [Fact]
+    public void GetHstsSettings_NegativeMaxAgeDays_Throws()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string> { [ConfigurationConstants.HstsMaxAgeDaysKey] = "-1" })
+            .Build();
+
+        Assert.Throws<InvalidOperationException>(() => EdgeSystemHelper.GetHstsSettings(configuration));
+    }
+
     private static IConfiguration CreateConfiguration(string maxActiveScopes, string bindAddress = "0.0.0.0", int httpsPort = 5590) =>
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string>

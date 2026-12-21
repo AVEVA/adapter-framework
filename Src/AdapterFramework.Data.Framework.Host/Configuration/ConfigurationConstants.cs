@@ -20,6 +20,8 @@ internal static class ConfigurationConstants
     internal const string ApplicationPortKey = "ApplicationSettings:Https:Port";
     internal const string ApplicationBindAddressKey = "ApplicationSettings:BindAddress";
     internal const string ApplicationHttpsSettingsKey = "ApplicationSettings:Https";
+    internal const string ApplicationHstsSettingsKey = "ApplicationSettings:Https:Hsts";
+    internal const string HstsMaxAgeDaysKey = "ApplicationSettings:Https:Hsts:MaxAgeDays";
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
     internal const string HttpsServerCertificateSection = "ApplicationSettings:Https:ServerCertificate";

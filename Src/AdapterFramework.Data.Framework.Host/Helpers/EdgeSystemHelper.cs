@@ -113,6 +113,18 @@ public static class EdgeSystemHelper
         return httpsSettings?.ServerCertificate;
     }
 
+    internal static HstsSettings GetHstsSettings(IConfiguration configuration)
+    {
+        var hstsSettings = configuration.GetSection(ConfigurationConstants.ApplicationHstsSettingsKey).Get<HstsSettings>() ?? new HstsSettings();
+
+        if (hstsSettings.MaxAgeDays < 0)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.HstsMaxAgeDaysKey} '{hstsSettings.MaxAgeDays}' is invalid. It must be 0 or greater.");
+        }
+
+        return hstsSettings;
+    }
+
     internal static int GetMaxActiveAwaitableScopes(IConfiguration configuration)
     {
         var maxActiveScopes = configuration.GetValue(ConfigurationConstants.MaxActiveAwaitableScopesKey, OmfAwaitableCoordinator.DefaultMaxActiveScopes);
