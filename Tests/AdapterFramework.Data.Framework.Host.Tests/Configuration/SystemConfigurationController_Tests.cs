@@ -853,6 +853,30 @@ public class SystemConfigurationController_Tests
         Assert.True(objectResult.StatusCode.Equals(expectedInvalidResult.StatusCode));
     }
 
+    [Theory]
+    [InlineData("{\"autoSelect\":\"yes\"}")]
+    [InlineData("{\"id\":123}")]
+    [InlineData("{\"query\":{\"nested\":true}}")]
+    public void StartDiscovery_WrongFieldType_ReturnsBadRequestWithoutStartingDiscovery_Test(string body)
+    {
+        var mockDiscoveryManager = new Mock<IDataSourceDiscoveryManager>();
+
+        ICollection<string> errors = new List<string>();
+        var configurationRegistry = new RuntimeConfigurationRegistry();
+        configurationRegistry.RegisterDataSourceDiscoveryManager(ComponentId, mockDiscoveryManager.Object);
+
+        var mockConfigurationProvider = new Mock<IConfigurationProvider>();
+        mockConfigurationProvider.Setup(configurationProvider => configurationProvider.IsConfigurationValid(It.IsAny<object>(), out errors))
+            .Returns(true);
+
+        using var configurationController = new SystemConfigurationController(new TestLogger(), configurationRegistry, null);
+        var result = configurationController.StartDiscovery(mockConfigurationProvider.Object, ComponentId, JsonSerializer.Deserialize<JsonElement>(body), null);
+
+        var objectResult = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status400BadRequest, objectResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.StartDiscovery(It.IsAny<DiscoveryState>(), It.IsAny<DiscoveryOptions>()), Times.Never());
+    }
+
     [Fact]
     public void GetDiscoveryStateById_SpoofedHostAndForwardedHeaders_ResultUriUnchanged_Test()
     {
