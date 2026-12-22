@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -15,6 +15,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
@@ -54,6 +55,8 @@ public static class SystemHost
     public static string ApplicationDataDirectory { get; private set; }
 
     public static int Port { get; private set; }
+
+    public static string BindAddress { get; private set; }
 
     public static string BaseAddress { get; private set; }
 
@@ -127,8 +130,9 @@ public static class SystemHost
     private static IHostBuilder CreateHostBuilder(string[] args)
     {
         Port = EdgeSystemHelper.GetPortNumber(_configuration);
+        BindAddress = GetBindAddress(_configuration);
         MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
-        BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, Port);
+        BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, BindAddress, Port);
 
         return Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
             .ConfigureServices((_, services) =>
@@ -145,7 +149,7 @@ public static class SystemHost
             {
                 webBuilder.UseStartup<Startup>();
                 webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
-                webBuilder.UseUrls(string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, EdgeSystemHelper.GetPortNumber(_configuration)));
+                webBuilder.UseUrls(string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, BindAddress, Port));
                 webBuilder.ConfigureKestrel(serverOptions =>
                 {
                     serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
@@ -167,5 +171,16 @@ public static class SystemHost
     private static string GetLoggingDirectoryPath(IConfigurationProvider configurationProvider)
     {
         return Path.Combine(configurationProvider.GetCommonApplicationDataDirectoryPath(), EdgeSystemConstants.LoggingDirectoryName, " ").TrimEnd();
+    }
+
+    private static string GetBindAddress(IConfiguration configuration)
+    {
+        var bindAddress = configuration.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey);
+        if (string.IsNullOrWhiteSpace(bindAddress))
+        {
+            return ConfigurationConstants.DefaultBindAddress;
+        }
+
+        return IPAddress.TryParse(bindAddress, out _) ? bindAddress : ConfigurationConstants.DefaultBindAddress;
     }
 }
