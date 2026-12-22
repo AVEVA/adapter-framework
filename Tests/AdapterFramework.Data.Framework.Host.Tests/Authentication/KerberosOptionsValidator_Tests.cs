@@ -14,9 +14,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.IO;
 using System.Runtime.Versioning;
 using System.Security.Principal;
 using AdapterFramework.Data.Framework.Host.Authentication;
+using AdapterFramework.Data.Framework.Host.Helpers;
 using AdapterFramework.Data.Framework.Host.Tests.Helpers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -116,6 +118,62 @@ public class KerberosOptionsValidator_Tests
 
         Assert.False(result.Succeeded);
         Assert.Contains("SID does not match", result.FailureMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [WindowsFact]
+    [SupportedOSPlatform("windows")]
+    public void Validate_ArgumentOverrides_ValidatesEffectiveNameAndSid()
+    {
+        var instance = Guid.NewGuid().ToString("N");
+        var path = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instance}.json");
+        try
+        {
+            File.WriteAllText(path, "{\"ApplicationSettings\":{\"Authorization\":{\"AccessAdapter\":{\"Kerberos\":{" +
+                "\"LocalGroup\":{\"Name\":\"File Group\",\"Sid\":\"S-1-1-0\"}}}}}}");
+            var configuration = CommandLineArgumentHelper.CreateConfiguration(new[]
+            {
+                $"--instance:{instance}",
+                "--kerberoslocalgroup:Override Group",
+                "--kerberoslocalgroupsid:S-1-5-32-544",
+            }, out var error);
+            Assert.Null(error);
+
+            var options = new AccessAdapterAuthorizationOptions();
+            configuration.GetSection(AccessAdapterAuthorizationOptions.SectionName).Bind(options);
+            var lookup = new Mock<Func<string, WindowsLocalGroupDetails>>();
+            lookup.Setup(x => x("Override Group"))
+                .Returns(new WindowsLocalGroupDetails(new SecurityIdentifier("S-1-5-32-544"), true));
+            Assert.True(Validate(options, lookup.Object).Succeeded);
+
+            lookup.Setup(x => x("Override Group"))
+                .Returns(new WindowsLocalGroupDetails(new SecurityIdentifier("S-1-1-0"), true));
+            Assert.Contains("SID does not match", Validate(options, lookup.Object).FailureMessage, StringComparison.OrdinalIgnoreCase);
+
+            var invalidConfiguration = CommandLineArgumentHelper.CreateConfiguration(new[]
+            {
+                $"--instance:{instance}",
+                "--kerberoslocalgroup:Override Group",
+                "--kerberoslocalgroupsid:invalid",
+            }, out error);
+            Assert.Null(error);
+            var invalidOptions = new AccessAdapterAuthorizationOptions();
+            invalidConfiguration.GetSection(AccessAdapterAuthorizationOptions.SectionName).Bind(invalidOptions);
+            Assert.Contains("configured SID is invalid", Validate(invalidOptions, lookup.Object).FailureMessage, StringComparison.OrdinalIgnoreCase);
+
+            var missingConfiguration = CommandLineArgumentHelper.CreateConfiguration(new[]
+            {
+                $"--instance:{instance}",
+                "--kerberoslocalgroup:Missing Group",
+            }, out error);
+            Assert.Null(error);
+            var missingOptions = new AccessAdapterAuthorizationOptions();
+            missingConfiguration.GetSection(AccessAdapterAuthorizationOptions.SectionName).Bind(missingOptions);
+            Assert.Contains("does not exist", Validate(missingOptions, lookup.Object).FailureMessage, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     private static ValidateOptionsResult Validate(

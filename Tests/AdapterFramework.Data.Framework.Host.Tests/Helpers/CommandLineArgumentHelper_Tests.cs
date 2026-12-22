@@ -137,30 +137,38 @@ public class CommandLineArgumentHelper_Tests : IDisposable
         }
     }
 
-    [Fact]
-    internal void CreateConfiguration_KerberosArguments_OverrideSettings()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    internal void CreateConfiguration_KerberosArguments_OverrideSettings(bool overrideName, bool overrideSid)
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var instance = Guid.NewGuid().ToString("N");
+        var appSettingsFilePath = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instance}.json");
+        const string originalSettings = "{\"ApplicationSettings\":{\"Authorization\":{\"AccessAdapter\":{\"Kerberos\":{" +
+                "\"LocalGroup\":{\"Name\":\"Old Group\",\"Sid\":\"S-1-5-21-1\"}}}}}}";
         try
         {
-            File.WriteAllText(
-                appSettingsFilePath,
-                "{\"ApplicationSettings\":{\"Authorization\":{\"AccessAdapter\":{\"Kerberos\":{" +
-                "\"LocalGroup\":{\"Name\":\"Old Group\",\"Sid\":\"S-1-5-21-1\"}}}}}}");
+            File.WriteAllText(appSettingsFilePath, originalSettings);
 
-            var arguments = new[]
+            var arguments = new List<string> { $"--instance:{instance}" };
+            if (overrideName)
             {
-                "--kerberoslocalgroup:AVEVA Adapter API Users",
-                "--kerberoslocalgroupsid:S-1-5-21-123",
-            };
+                arguments.Add("--KeRbErOsLoCaLgRoUp:AVEVA Adapter API Users - INSTANCE");
+            }
+            if (overrideSid)
+            {
+                arguments.Add("--KERBEROSLOCALGROUPSID:S-1-5-21-123");
+            }
 
             var configuration = CommandLineArgumentHelper.CreateConfiguration(
-                arguments,
+                arguments.ToArray(),
                 out var error);
 
             Assert.Null(error);
-            Assert.Equal("AVEVA Adapter API Users", configuration[ConfigurationConstants.KerberosLocalGroupNameKey]);
-            Assert.Equal("S-1-5-21-123", configuration[ConfigurationConstants.KerberosLocalGroupSidKey]);
+            Assert.Equal(overrideName ? "AVEVA Adapter API Users - INSTANCE" : "Old Group", configuration[ConfigurationConstants.KerberosLocalGroupNameKey]);
+            Assert.Equal(overrideSid ? "S-1-5-21-123" : "S-1-5-21-1", configuration[ConfigurationConstants.KerberosLocalGroupSidKey]);
+            Assert.Equal(originalSettings, File.ReadAllText(appSettingsFilePath));
         }
         finally
         {
@@ -172,10 +180,13 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     }
 
     [Theory]
-    [InlineData("--kerberoslocalgroup:")]
-    [InlineData("--kerberoslocalgroup:   ")]
-    [InlineData("--kerberoslocalgroupsid:")]
-    internal void CreateConfiguration_EmptyKerberosArgument_ReturnsError(string argument)
+    [InlineData("--kerberoslocalgroup:", "--kerberoslocalgroup:")]
+    [InlineData("--kerberoslocalgroup:   ", "--kerberoslocalgroup:")]
+    [InlineData("--kerberoslocalgroupsid:", "--kerberoslocalgroupsid:")]
+    [InlineData("--kerberoslocalgroupsid:  ", "--kerberoslocalgroupsid:")]
+    [InlineData("--kerberoslocalgroup", "--kerberoslocalgroup:")]
+    [InlineData("--KERBEROSLOCALGROUPSID", "--kerberoslocalgroupsid:")]
+    internal void CreateConfiguration_EmptyKerberosArgument_ReturnsError(string argument, string expectedArgument)
     {
         var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
         try
@@ -183,7 +194,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             File.WriteAllText(appSettingsFilePath, "{\"ApplicationSettings\":{}}");
             var configuration = CommandLineArgumentHelper.CreateConfiguration(new[] { argument }, out var error);
             Assert.Null(configuration);
-            Assert.Contains("Invalid input provided for startup argument", error, StringComparison.Ordinal);
+            Assert.Contains(expectedArgument, error, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -191,6 +202,26 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             {
                 File.Delete(appSettingsFilePath);
             }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_RepeatedKerberosArgument_LastValueWins()
+    {
+        var instance = Guid.NewGuid().ToString("N");
+        var path = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instance}.json");
+        try
+        {
+            File.WriteAllText(path, "{\"ApplicationSettings\":{}}");
+            var configuration = CommandLineArgumentHelper.CreateConfiguration(
+                new[] { $"--instance:{instance}", "--kerberoslocalgroup:first", "--kerberoslocalgroup:last" },
+                out var error);
+            Assert.Null(error);
+            Assert.Equal("last", configuration[ConfigurationConstants.KerberosLocalGroupNameKey]);
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 

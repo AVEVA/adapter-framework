@@ -84,7 +84,13 @@ internal class CommandLineArgumentHelper
 
             foreach (var (parameter, configurationKey) in kerberosArgumentMappings)
             {
-                if (!argument.StartsWith(parameter, StringComparison.InvariantCultureIgnoreCase))
+                if (argument.Equals(parameter[..^1], StringComparison.OrdinalIgnoreCase))
+                {
+                    errorMessage = $"Invalid input provided for startup argument {parameter} Expected {parameter}<value>.";
+                    return null;
+                }
+
+                if (!argument.StartsWith(parameter, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
