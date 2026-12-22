@@ -16,6 +16,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
@@ -132,7 +133,7 @@ public static class SystemHost
         Port = EdgeSystemHelper.GetPortNumber(_configuration);
         BindAddress = GetBindAddress(_configuration);
         MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
-        BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, BindAddress, Port);
+        BaseAddress = BuildBaseAddress(BindAddress, Port);
 
         return Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
             .ConfigureServices((_, services) =>
@@ -149,7 +150,7 @@ public static class SystemHost
             {
                 webBuilder.UseStartup<Startup>();
                 webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
-                webBuilder.UseUrls(string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, BindAddress, Port));
+                webBuilder.UseUrls(BaseAddress);
                 webBuilder.ConfigureKestrel(serverOptions =>
                 {
                     serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
@@ -182,5 +183,15 @@ public static class SystemHost
         }
 
         return IPAddress.TryParse(bindAddress, out _) ? bindAddress : ConfigurationConstants.DefaultBindAddress;
+    }
+
+    internal static string BuildBaseAddress(string bindAddress, int port)
+    {
+        if (IPAddress.TryParse(bindAddress, out var ipAddress) && ipAddress.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            bindAddress = $"[{bindAddress}]";
+        }
+
+        return string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, bindAddress, port);
     }
 }
