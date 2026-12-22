@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -28,8 +28,10 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     private const string AppDataDirectoryKeyword = "--appLicationdatadirectory:";
     private const string PortKeyword = "--port:";
     private const string DeviceNameKeyword = "--deviceName:";
+    private const string BindAddressKeyword = "--bindaddress:";
     private const string TestAppDataDirectory = "test/";
     private const string TestMachineName = "TestMachine";
+    private const string TestBindAddress = "0.0.0.0";
 
     private readonly TextWriter _defaultTextWriter;
     private bool _disposed;
@@ -82,6 +84,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             "{" +
               "\"ApplicationSettings\": {" +
                  $"\"Port\": {portFromFile}," +
+                 $"\"BindAddress\": \"{ConfigurationConstants.DefaultBindAddress}\"," +
                  $"\"ApplicationDataDirectory\": \"{dataDirectoryFromFile}\"" +
               "}" +
             "}";
@@ -127,6 +130,56 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             }
 
             Assert.Equal(machineNameArgument, config.GetValue<string>(ConfigurationConstants.DeviceNameKey));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_InvalidBindAddressArgument_Test()
+    {
+        var argumentList = new List<string>
+        {
+            $"{BindAddressKeyword}invalid-address",
+        };
+
+        var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error);
+
+        Assert.NotEmpty(error);
+        Assert.Null(config);
+    }
+
+    [Fact]
+    internal void CreateConfiguration_ValidBindAddressArgument_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"Port\": 4567," +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var argumentList = new List<string>
+            {
+                $"{BindAddressKeyword}{TestBindAddress}",
+            };
+
+            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal(TestBindAddress, config.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey));
         }
         finally
         {

@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -32,5 +32,10 @@ public static class ApplicationBuilderExtensions
     public static IApplicationBuilder UseContentSecurityPolicyMiddleware(this IApplicationBuilder app)
     {
         return app.UseMiddleware<ContentSecurityPolicyMiddleware>();
+    }
+
+    public static IApplicationBuilder UseRequestProtectionMiddleware(this IApplicationBuilder app)
+    {
+        return app.UseMiddleware<RequestProtectionMiddleware>();
     }
 }

@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -26,7 +26,7 @@ public class ContentSecurityPolicyMiddleware_Tests
     public async Task ContentSecurityPolicyMiddleware_Test()
     {
         const string ExpectedKey = "Content-Security-Policy";
-        const string ExpectedValue = "default-src 'self';object-src 'none'";
+        const string ExpectedValue = "default-src 'self';object-src 'none';frame-ancestors 'none'";
         var nextDelegateExecuted = false;
         IHeaderDictionary headers = new HeaderDictionary();
 

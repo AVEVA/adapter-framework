@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -14,6 +14,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using AdapterFramework.Data.Framework.Abstractions.Administration;
@@ -32,6 +33,7 @@ using AdapterFramework.Data.Framework.CancellationTokenService;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using AdapterFramework.Data.Framework.Common;
@@ -71,6 +73,7 @@ public class Startup
     #region Private Fields
 
     private JsonConfigurationProvider _configurationProvider;
+    private readonly IConfiguration _startupConfiguration;
     private IEnumerable<Type> _sinkImplementations;
     private IEnumerable<Type> _adapterImplementations;
     private IEnumerable<Type> _edgeServiceImplementations;
@@ -79,9 +82,15 @@ public class Startup
 
     #region Public Methods
 
+    public Startup(IConfiguration startupConfiguration)
+    {
+        _startupConfiguration = startupConfiguration;
+    }
+
     public void ConfigureServices(IServiceCollection services)
     {
         _configurationProvider = new JsonConfigurationProvider(SystemHost.ApplicationDataDirectory);
+        var requestProtectionOptions = RequestProtectionOptions.Create(_startupConfiguration, SystemHost.BindAddress);
 
         if (_configurationProvider.TryGetConfiguration(EdgeSystemConstants.SystemComponentId, EdgeSystemConstants.SystemLevelResetMarkerFile,
             typeof(object), out _, out _))
@@ -107,13 +116,22 @@ public class Startup
 
         services.AddSingleton<IRequestMetricsTracker, RequestMetricsTracker>();
         services.AddRouting();
+        services.AddSingleton(requestProtectionOptions);
         services.AddCors(options =>
         {
             options.AddDefaultPolicy(policy =>
             {
                 policy.AllowAnyHeader();
                 policy.AllowAnyMethod();
-                policy.AllowAnyOrigin();
+
+                if (requestProtectionOptions.AllowedOrigins.Any())
+                {
+                    policy.WithOrigins(requestProtectionOptions.AllowedOrigins.ToArray());
+                }
+                else
+                {
+                    policy.SetIsOriginAllowed(_ => false);
+                }
             });
         });
 
@@ -222,7 +240,7 @@ public class Startup
 
         app.UseAllowRequestsMiddleware();
         app.UseRequestMetricsMiddleware();
-        app.UseContentSecurityPolicyMiddleware();
+        app.UseRequestProtectionMiddleware();
 
         app.UseCors();
 
