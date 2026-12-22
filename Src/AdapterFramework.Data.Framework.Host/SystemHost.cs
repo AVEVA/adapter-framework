@@ -64,6 +64,8 @@ public static class SystemHost
 
     public static int Port { get; private set; }
 
+    public static IPAddress BindAddress { get; private set; }
+
     public static string BaseAddress { get; private set; }
 
     public static string MachineName { get; private set; }
@@ -157,7 +159,7 @@ public static class SystemHost
         HostNameSet hostNames = null;
         try
         {
-            bindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
+            BindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
             Port = EdgeSystemHelper.GetHttpsPort(_configuration);
             MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
             HstsSettings = EdgeSystemHelper.GetHstsSettings(_configuration);
@@ -168,12 +170,12 @@ public static class SystemHost
                 _systemLogger.LogWarning("Could not resolve the FQDN for {ShortName}. Using the short name for the base address and certificate name checks.", hostNames.ShortName);
             }
 
-            BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, hostNames.FQDN ?? hostNames.ShortName, Port);
+            BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, bindAddress, Port);
             _httpsServerCertificateRuntimeState = new HttpsServerCertificateRuntimeState(_configuration, hostNames, _systemLogger);
             _httpsServerCertificateRuntimeState.Start();
         }
         catch (Exception e)
-        {            
+        {
             throw new HostInitializationException("Critical error occurred while initializing the host.", e);
         }
 
@@ -207,7 +209,7 @@ public static class SystemHost
                 {
                     serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
 
-                    serverOptions.Listen(bindAddress, Port, listenOptions =>
+                    serverOptions.Listen(BindAddress, Port, listenOptions =>
                     {
                         listenOptions.UseHttps(new TlsHandshakeCallbackOptions
                         {

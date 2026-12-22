@@ -46,7 +46,7 @@ public static class EdgeSystemHelper
 
         if (string.IsNullOrWhiteSpace(bindAddress))
         {
-            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} is not configured.");
+            bindAddress = ConfigurationConstants.DefaultBindAddress;
         }
 
         bindAddress = bindAddress.Trim();

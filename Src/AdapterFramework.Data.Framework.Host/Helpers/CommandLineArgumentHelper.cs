@@ -16,6 +16,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using Microsoft.Extensions.Configuration;
 using AdapterFramework.Data.Framework.Host.Configuration;
 
@@ -61,6 +62,18 @@ internal class CommandLineArgumentHelper
                 }
 
                 configurationValueOverride[ConfigurationConstants.ApplicationPortKey] = applicationPortString;
+            }
+
+            if (argument.Contains(ConfigurationConstants.ApplicationBindAddressParameter, StringComparison.InvariantCultureIgnoreCase))
+            {
+                var bindAddressString = argument[ConfigurationConstants.ApplicationBindAddressParameter.Length..].Trim();
+                if (!IPAddress.TryParse(bindAddressString, out _))
+                {
+                    errorMessage = $"Invalid value \"{bindAddressString}\" provided for startup argument {ConfigurationConstants.ApplicationBindAddressParameter}.";
+                    return null;
+                }
+
+                configurationValueOverride[ConfigurationConstants.ApplicationBindAddressKey] = bindAddressString;
             }
 
             if (argument.Contains(ConfigurationConstants.DeviceNameParameter, StringComparison.InvariantCultureIgnoreCase))
@@ -112,4 +125,5 @@ internal class CommandLineArgumentHelper
 
         return appSettingsFile;
     }
+
 }

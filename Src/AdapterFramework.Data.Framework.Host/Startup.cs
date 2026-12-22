@@ -14,6 +14,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using AdapterFramework.Data.Framework.Abstractions.Administration;
@@ -92,6 +93,7 @@ public class Startup
     public void ConfigureServices(IServiceCollection services)
     {
         _configurationProvider = new JsonConfigurationProvider(SystemHost.ApplicationDataDirectory);
+        var requestProtectionOptions = RequestProtectionOptions.Create(_startupConfiguration, SystemHost.BindAddress);
 
         if (_configurationProvider.TryGetConfiguration(EdgeSystemConstants.SystemComponentId, EdgeSystemConstants.SystemLevelResetMarkerFile,
             typeof(object), out _, out _))
@@ -119,13 +121,22 @@ public class Startup
 
         services.AddSingleton<IRequestMetricsTracker, RequestMetricsTracker>();
         services.AddRouting();
+        services.AddSingleton(requestProtectionOptions);
         services.AddCors(options =>
         {
             options.AddDefaultPolicy(policy =>
             {
                 policy.AllowAnyHeader();
                 policy.AllowAnyMethod();
-                policy.AllowAnyOrigin();
+
+                if (requestProtectionOptions.AllowedOrigins.Any())
+                {
+                    policy.WithOrigins(requestProtectionOptions.AllowedOrigins.ToArray());
+                }
+                else
+                {
+                    policy.SetIsOriginAllowed(_ => false);
+                }
             });
         });
 
@@ -232,7 +243,7 @@ public class Startup
         app.UseHstsMiddleware(SystemHost.HstsSettings);
         app.UseAllowRequestsMiddleware();
         app.UseRequestMetricsMiddleware();
-        app.UseContentSecurityPolicyMiddleware();
+        app.UseRequestProtectionMiddleware();
 
         app.UseCors();
 
