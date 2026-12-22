@@ -57,6 +57,12 @@ public sealed class RequestProtectionMiddleware
             return;
         }
 
+        if (HttpMethods.IsOptions(context.Request.Method))
+        {
+            await _next(context);
+            return;
+        }
+
         if (!HasRequiredCustomHeader(context.Request.Headers))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;

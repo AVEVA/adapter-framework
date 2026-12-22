@@ -101,6 +101,26 @@ public class RequestProtectionMiddleware_Tests
     }
 
     [Fact]
+    public async Task Invoke_ConfigurationRoute_OptionsWithoutRequiredHeader_Proceeds()
+    {
+        var nextExecuted = false;
+        var middleware = new RequestProtectionMiddleware(_ =>
+        {
+            nextExecuted = true;
+            return Task.CompletedTask;
+        }, CreateOptions());
+
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Options;
+        context.Request.Path = "/api/v1/Configuration/System";
+        context.Request.Host = new HostString("localhost");
+
+        await middleware.Invoke(context);
+
+        Assert.True(nextExecuted);
+    }
+
+    [Fact]
     public async Task Invoke_ConfigurationRoute_SameValidatedApiOrigin_Proceeds()
     {
         var nextExecuted = false;

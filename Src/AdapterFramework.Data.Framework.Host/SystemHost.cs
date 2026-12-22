@@ -239,4 +239,14 @@ public static class SystemHost
     {
         return Path.Combine(configurationProvider.GetCommonApplicationDataDirectoryPath(), EdgeSystemConstants.LoggingDirectoryName, " ").TrimEnd();
     }
+
+    internal static string BuildBaseAddress(string bindAddress, int port)
+    {
+        if (IPAddress.TryParse(bindAddress, out var ipAddress) && ipAddress.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            bindAddress = $"[{bindAddress}]";
+        }
+
+        return string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, bindAddress, port);
+    }
 }
