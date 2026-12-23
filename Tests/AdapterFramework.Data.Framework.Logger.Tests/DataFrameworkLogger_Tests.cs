@@ -64,7 +64,7 @@ public class DataFrameworkLogger_Tests
     }
 
     [Fact]
-    public void Log_RequestAuditWithException_PreservesStructuredAuditRecord()
+    public void LogRequestAudit_WritesStructuredEventWithOptionalRouteFields()
     {
         var logSource = $"AuditTest_{Guid.NewGuid():N}";
         var folder = GetLoggerDirectoryPath();
@@ -73,16 +73,36 @@ public class DataFrameworkLogger_Tests
         {
             using (var logger = new DataFrameworkLogger(logSource, new LoggerConfiguration(), folder))
             {
-                logger.LogInformation(new EventId(0, DataFrameworkLogger.RequestAuditEventName),
-                    new InvalidOperationException("exception-canary"),
-                    "RequestAudit Subject={Subject}", "test caller");
+                logger.LogRequestAudit(LogLevel.Information, new RequestAuditEvent
+                {
+                    Subject = "test caller",
+                    SubjectSid = "S-1-5-21-1",
+                    Mechanism = "Kerberos",
+                    RemoteIp = "127.0.0.1",
+                    Method = "PUT",
+                    RouteTemplate = "api/v1/Configuration/{componentId}/{facet}",
+                    ComponentId = "adapter01",
+                    StatusCode = 204,
+                    Outcome = "Succeeded",
+                    DurationMs = 12.3456,
+                    TraceId = "trace-123",
+                    Facet = "Logging",
+                });
             }
 
             var logFile = Assert.Single(Directory.GetFiles(folder, $"{logSource}-*.txt"));
             var loggedText = File.ReadAllText(logFile);
 
-            Assert.Contains("RequestAudit Subject=\"test caller\"", loggedText, StringComparison.Ordinal);
-            Assert.DoesNotContain("exception-canary", loggedText, StringComparison.Ordinal);
+            Assert.Contains(
+                "RequestAudit Subject=\"test caller\" SubjectSid=\"S-1-5-21-1\" Mechanism=\"Kerberos\" RemoteIp=\"127.0.0.1\" Method=\"PUT\"",
+                loggedText,
+                StringComparison.Ordinal);
+            Assert.Contains(
+                "StatusCode=204 Outcome=\"Succeeded\" DurationMs=12.346 TraceId=\"trace-123\"",
+                loggedText,
+                StringComparison.Ordinal);
+            Assert.Contains("Facet=\"Logging\"", loggedText, StringComparison.Ordinal);
+            Assert.DoesNotContain("Function=", loggedText, StringComparison.Ordinal);
         }
         finally
         {

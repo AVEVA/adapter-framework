@@ -14,6 +14,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -157,9 +158,15 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
             HttpMethod.Put,
             "/responses/denied",
             HttpStatusCode.Forbidden);
+        var bodyTraceId = await host.SendAsync(
+            HttpMethod.Post,
+            "/responses/body",
+            HttpStatusCode.OK,
+            expectedResponseBody: "response-canary");
         await host.StopAsync();
         var record = await host.GetAuditRecordAsync(traceId);
         var deniedRecord = await host.GetAuditRecordAsync(deniedTraceId);
+        var bodyRecord = await host.GetAuditRecordAsync(bodyTraceId);
         var allLines = await host.ReadLogLinesAsync();
 
         Assert.Contains("RequestAudit", record, StringComparison.Ordinal);
@@ -167,6 +174,7 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
         Assert.Contains("[Warning]", deniedRecord, StringComparison.Ordinal);
         Assert.Contains("StatusCode=403", deniedRecord, StringComparison.Ordinal);
         Assert.Contains("Outcome=\"Denied\"", deniedRecord, StringComparison.Ordinal);
+        Assert.Contains("Outcome=\"Succeeded\"", bodyRecord, StringComparison.Ordinal);
         Assert.DoesNotContain(allLines, line => line.Contains("-canary", StringComparison.Ordinal));
     }
 
@@ -314,6 +322,20 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
         Assert.Contains("Subject=unknown SubjectSid=(null) Mechanism=(null)", record, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("/responses/success", "anonymous")]
+    [InlineData("/authentication/allowed", "unknown")]
+    public async Task InvokeAsync_NoResolver_RecordsAnonymousOrUnknownSubject(string path, string expectedSubject)
+    {
+        await using var host = await RequestAuditTestHost.StartAsync(
+            LogLevel.Debug, useEndpointRouting: false, registerSubjectResolver: false);
+
+        var record = await SendAndGetAuditRecordAsync(host, HttpMethod.Put, path, HttpStatusCode.NoContent);
+
+        Assert.Contains($"Subject={expectedSubject} SubjectSid=(null) Mechanism=(null)", record, StringComparison.Ordinal);
+        Assert.DoesNotContain("claim-canary", record, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task InvokeAsync_SubjectResolverThrows_WritesAuditRecordAndWarning()
     {
@@ -328,7 +350,10 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
         Assert.Contains("Subject=unknown SubjectSid=(null) Mechanism=(null)", record, StringComparison.Ordinal);
         Assert.Contains(messages, message =>
             message.Contains("[Warning]", StringComparison.Ordinal) &&
+            message.Contains("failed with InvalidOperationException", StringComparison.Ordinal) &&
             message.Contains($"trace {traceId}", StringComparison.Ordinal));
+        Assert.Equal("InvalidOperationException", _fixture.DebugHost.GetLogField(traceId, "FailureType"));
+        Assert.DoesNotContain(messages, message => message.Contains("resolver-exception-canary", StringComparison.Ordinal));
     }
 
     private static async Task<string> SendAndGetAuditRecordAsync(
@@ -407,7 +432,8 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
         LogLevel minimumLevel,
         bool useEndpointRouting,
         bool useFileLogger = false,
-        bool denyAuditRoute = false)
+        bool denyAuditRoute = false,
+        bool registerSubjectResolver = true)
     {
         var logDirectory = Directory.CreateTempSubdirectory();
         var capturingLogger = useFileLogger ? null : new CapturingAuditLogger(minimumLevel);
@@ -417,13 +443,18 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
                 new LoggerConfiguration { LogLevel = minimumLevel },
                 logDirectory.FullName + Path.DirectorySeparatorChar)
             : capturingLogger;
+        var requestAuditLogger = logger as IRequestAuditLogger
+            ?? throw new InvalidOperationException("The test logger must support request audit events.");
         try
         {
             var builder = WebApplication.CreateSlimBuilder();
             builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
             builder.Services.AddSingleton<ILogger>(logger);
-            builder.Services.AddSingleton<IRequestAuditSubjectResolver, ThrowingSubjectResolver>();
-            builder.Services.AddSingleton<IRequestAuditSubjectResolver, TestSubjectResolver>();
+            builder.Services.AddSingleton(requestAuditLogger);
+            if (registerSubjectResolver)
+            {
+                builder.Services.AddSingleton<IRequestAuditSubjectResolver, TestSubjectResolver>();
+            }
 
             var registry = new RuntimeAdministrationRegistry();
             registry.RegisterComponentCallbackFunction("adapter\r\n01", "test", () => Task.CompletedTask);
@@ -448,7 +479,7 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
                 context.TraceIdentifier = context.Request.Headers[TraceIdHeader].ToString();
                 await next();
             });
-            app.UseMiddleware<RequestAuditMiddleware>();
+            app.UseRequestAuditMiddleware();
             if (useEndpointRouting)
             {
                 app.UseRouting();
@@ -460,6 +491,9 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
                 {
                     case "/responses/success":
                         context.Response.StatusCode = StatusCodes.Status204NoContent;
+                        return;
+                    case "/responses/body":
+                        await context.Response.WriteAsync("response-canary");
                         return;
                     case "/responses/unauthenticated":
                         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -511,7 +545,8 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
         HttpMethod method,
         string path,
         HttpStatusCode expectedStatus,
-        Action<HttpRequestMessage> configureRequest = null)
+        Action<HttpRequestMessage> configureRequest = null,
+        string expectedResponseBody = null)
     {
         var traceId = Guid.NewGuid().ToString("N");
         using var request = new HttpRequestMessage(method, path);
@@ -520,6 +555,11 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
 
         using var response = await _client.SendAsync(request);
         Assert.Equal(expectedStatus, response.StatusCode);
+        if (expectedResponseBody != null)
+        {
+            Assert.Equal(expectedResponseBody, await response.Content.ReadAsStringAsync());
+        }
+
         return traceId;
     }
 
@@ -565,6 +605,11 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
         return contents.SelectMany(lines => lines).ToArray();
     }
 
+    public object GetLogField(string traceId, string fieldName)
+    {
+        return _capturingLogger.GetLogField(traceId, fieldName);
+    }
+
     public async Task StopAsync()
     {
         if (_isStopped)
@@ -592,7 +637,7 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
         var resolverFails = context.Request.Path == "/authentication/resolver-failure";
         context.User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.Name, "claim-canary")],
-            isUnrecognized ? "Other" : resolverFails ? ThrowingSubjectResolver.AuthenticationType : TestSubjectResolver.AuthenticationType));
+            isUnrecognized ? "Other" : resolverFails ? TestSubjectResolver.FailureAuthenticationType : TestSubjectResolver.AuthenticationType));
 
         var feature = context.Features.Get<IRequestAuditFeature>();
         switch (context.Request.Path.Value)
@@ -614,29 +659,19 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
     private sealed class TestSubjectResolver : IRequestAuditSubjectResolver
     {
         public const string AuthenticationType = "Test";
+        public const string FailureAuthenticationType = "ResolverFailure";
 
         public bool TryResolve(ClaimsPrincipal principal, out RequestAuditSubject subject)
         {
-            subject = principal.Identity?.AuthenticationType == AuthenticationType
-                ? new RequestAuditSubject("DOMAIN\\user\r\n", "S-1-5-21-1", "Kerberos")
-                : default;
-            return principal.Identity?.AuthenticationType == AuthenticationType;
-        }
-    }
-
-    private sealed class ThrowingSubjectResolver : IRequestAuditSubjectResolver
-    {
-        public const string AuthenticationType = "ResolverFailure";
-
-        public bool TryResolve(ClaimsPrincipal principal, out RequestAuditSubject subject)
-        {
-            subject = default;
-            if (principal.Identity?.AuthenticationType == AuthenticationType)
+            if (principal.Identity?.AuthenticationType == FailureAuthenticationType)
             {
                 throw new InvalidOperationException("resolver-exception-canary");
             }
 
-            return false;
+            subject = principal.Identity?.AuthenticationType == AuthenticationType
+                ? new RequestAuditSubject("DOMAIN\\user\r\n", "S-1-5-21-1", "Kerberos")
+                : default;
+            return principal.Identity?.AuthenticationType == AuthenticationType;
         }
     }
 
@@ -651,10 +686,10 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
         }
     }
 
-    private sealed class CapturingAuditLogger : ILogger
+    private sealed class CapturingAuditLogger : IRequestAuditLogger
     {
+        private readonly ConcurrentQueue<(string Message, IReadOnlyList<KeyValuePair<string, object>> Properties)> _messages = new();
         private readonly LogLevel _minimumLevel;
-        private readonly ConcurrentQueue<string> _messages = new();
 
         public CapturingAuditLogger(LogLevel minimumLevel)
         {
@@ -664,6 +699,47 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
         public IDisposable BeginScope<TState>(TState state) => NullScope.Instance;
 
         public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None && logLevel >= _minimumLevel;
+
+        public void LogRequestAudit(LogLevel logLevel, RequestAuditEvent auditEvent)
+        {
+            if (!IsEnabled(logLevel))
+            {
+                return;
+            }
+
+            var properties = new List<KeyValuePair<string, object>>
+            {
+                new("Subject", auditEvent.Subject),
+                new("SubjectSid", auditEvent.SubjectSid),
+                new("Mechanism", auditEvent.Mechanism),
+                new("RemoteIp", auditEvent.RemoteIp),
+                new("Method", auditEvent.Method),
+                new("RouteTemplate", auditEvent.RouteTemplate),
+                new("ComponentId", auditEvent.ComponentId),
+                new("StatusCode", auditEvent.StatusCode),
+                new("Outcome", auditEvent.Outcome),
+                new("DurationMs", auditEvent.DurationMs),
+                new("TraceId", auditEvent.TraceId),
+                new("Reason", auditEvent.Reason),
+            };
+
+            if (auditEvent.Facet != null)
+            {
+                properties.Add(new KeyValuePair<string, object>("Facet", auditEvent.Facet));
+            }
+
+            if (auditEvent.Function != null)
+            {
+                properties.Add(new KeyValuePair<string, object>("Function", auditEvent.Function));
+            }
+
+            if (auditEvent.Operation != null)
+            {
+                properties.Add(new KeyValuePair<string, object>("Operation", auditEvent.Operation));
+            }
+
+            _messages.Enqueue(($"[{logLevel}] RequestAudit {string.Join(" ", properties.Select(FormatProperty))}", properties));
+        }
 
         public void Log<TState>(
             LogLevel logLevel,
@@ -675,11 +751,27 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
             var message = formatter(state, exception);
             if (IsEnabled(logLevel))
             {
-                _messages.Enqueue($"[{logLevel}] {message}");
+                _messages.Enqueue(($"[{logLevel}] {message}", state as IReadOnlyList<KeyValuePair<string, object>>));
             }
         }
 
-        public string[] GetMessages() => _messages.ToArray();
+        public string[] GetMessages() => _messages.Select(entry => entry.Message).ToArray();
+
+        public object GetLogField(string traceId, string fieldName)
+        {
+            return _messages
+                .Where(entry => entry.Message.Contains(traceId, StringComparison.Ordinal) && entry.Properties != null)
+                .SelectMany(entry => entry.Properties)
+                .Single(property => property.Key == fieldName).Value;
+        }
+
+        private static string FormatProperty(KeyValuePair<string, object> property)
+        {
+            var value = property.Key == "DurationMs"
+                ? ((double)property.Value).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                : property.Value?.ToString() ?? "(null)";
+            return $"{property.Key}={value}";
+        }
 
         private sealed class NullScope : IDisposable
         {

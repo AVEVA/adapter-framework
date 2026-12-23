@@ -15,8 +15,10 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Microsoft.Extensions.Logging;
 using AdapterFramework.Data.Framework.Abstractions.Logging;
@@ -28,13 +30,8 @@ using Serilog.Events;
 
 namespace AdapterFramework.Data.Framework.Logger;
 
-public class DataFrameworkLogger : IInstrumentedLogger, IDisposable, ILoggerConfigurator
+public class DataFrameworkLogger : IInstrumentedLogger, IDisposable, ILoggerConfigurator, IRequestAuditLogger
 {
-    /// <summary>
-    /// Identifies a request audit event whose template and fields are passed through to Serilog.
-    /// </summary>
-    public const string RequestAuditEventName = "RequestAudit";
-
     #region Private Constants
 
     private const string DefaultFileExtension = "-.txt";
@@ -114,21 +111,6 @@ public class DataFrameworkLogger : IInstrumentedLogger, IDisposable, ILoggerConf
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception exception, Func<TState, Exception, string> formatter)
     {
-        if (eventId.Name == RequestAuditEventName &&
-            logLevel is LogLevel.Information or LogLevel.Warning &&
-            state is IReadOnlyList<KeyValuePair<string, object>> { Count: > 0 } properties &&
-            properties[^1] is { Key: "{OriginalFormat}", Value: string template })
-        {
-            var values = new object[properties.Count - 1];
-            for (var i = 0; i < values.Length; i++)
-            {
-                values[i] = properties[i].Value;
-            }
-
-            _logger?.Write((LogEventLevel)logLevel, template, values);
-            return;
-        }
-
         if (!IsEnabled(logLevel))
         {
             return;
@@ -161,6 +143,52 @@ public class DataFrameworkLogger : IInstrumentedLogger, IDisposable, ILoggerConf
                 WriteFatal(formatter != null ? formatter(state, exception) : state.ToString());
                 break;
         }
+    }
+
+    [SuppressMessage("Usage", "CA2254:Template should be a static expression",
+        Justification = "The template is assembled from field names paired with their values in one collection.")]
+    public void LogRequestAudit(LogLevel logLevel, RequestAuditEvent auditEvent)
+    {
+        ThrowHelper.ThrowIfArgumentNull(auditEvent, nameof(auditEvent));
+        if (!IsEnabled(logLevel))
+        {
+            return;
+        }
+
+        var fields = new List<(string Name, string Format, object Value)>
+        {
+            ("Subject", string.Empty, auditEvent.Subject),
+            ("SubjectSid", string.Empty, auditEvent.SubjectSid),
+            ("Mechanism", string.Empty, auditEvent.Mechanism),
+            ("RemoteIp", string.Empty, auditEvent.RemoteIp),
+            ("Method", string.Empty, auditEvent.Method),
+            ("RouteTemplate", string.Empty, auditEvent.RouteTemplate),
+            ("ComponentId", string.Empty, auditEvent.ComponentId),
+            ("StatusCode", string.Empty, auditEvent.StatusCode),
+            ("Outcome", string.Empty, auditEvent.Outcome),
+            ("DurationMs", ":0.###", auditEvent.DurationMs),
+            ("TraceId", string.Empty, auditEvent.TraceId),
+            ("Reason", string.Empty, auditEvent.Reason),
+        };
+
+        if (auditEvent.Facet != null)
+        {
+            fields.Add(("Facet", string.Empty, auditEvent.Facet));
+        }
+
+        if (auditEvent.Function != null)
+        {
+            fields.Add(("Function", string.Empty, auditEvent.Function));
+        }
+
+        if (auditEvent.Operation != null)
+        {
+            fields.Add(("Operation", string.Empty, auditEvent.Operation));
+        }
+
+        var template = "RequestAudit " + string.Join(" ", fields.Select(field => $"{field.Name}={{{field.Name}{field.Format}}}"));
+        var values = fields.Select(field => field.Value).ToArray();
+        _logger?.Write((LogEventLevel)logLevel, template, values);
     }
 
     public bool IsEnabled(LogLevel logLevel)

@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
+#nullable enable
+
 using System.Security.Claims;
 
 namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
@@ -20,9 +22,9 @@ namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
 /// Resolves the audited caller identity for an authenticated principal produced by one authentication mode.
 /// </summary>
 /// <remarks>
-/// Each authentication mode (for example Kerberos or OpenID Connect Bearer) registers its own resolver in
-/// dependency injection. <see cref="RequestAuditMiddleware"/> uses the first resolver that recognizes the
-/// principal. Unauthenticated callers are recorded as anonymous without consulting any resolver.
+/// The active authentication mode (for example Kerberos or OpenID Connect Bearer) registers its resolver in
+/// dependency injection. None mode does not require a resolver. Unauthenticated callers are recorded as
+/// anonymous without consulting the resolver; authenticated callers that cannot be resolved are recorded as unknown.
 /// Resolvers must return only identity values that are safe to log, never tokens, tickets or claim sets.
 /// </remarks>
 internal interface IRequestAuditSubjectResolver
@@ -41,5 +43,5 @@ internal interface IRequestAuditSubjectResolver
 /// </summary>
 /// <param name="Name">The caller name, such as a Windows account name or the configured Bearer caller-claim value.</param>
 /// <param name="Sid">The caller security identifier, or <see langword="null" /> if the mechanism has none.</param>
-/// <param name="Mechanism">The authentication mechanism, such as <c>Kerberos</c>, <c>NTLM</c> or <c>Bearer</c>.</param>
-internal readonly record struct RequestAuditSubject(string Name, string Sid, string Mechanism);
+/// <param name="Mechanism">The authentication mechanism, such as <c>Kerberos</c>, <c>NTLM</c> or <c>Bearer</c>, or <see langword="null" /> when unavailable.</param>
+internal readonly record struct RequestAuditSubject(string Name, string? Sid, string? Mechanism);

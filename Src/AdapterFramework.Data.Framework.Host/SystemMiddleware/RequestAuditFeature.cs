@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
+#nullable enable
+
 namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
 
 /// <summary>
@@ -29,7 +31,7 @@ internal interface IRequestAuditFeature
     /// Gets or sets the safe, human-readable reason for a denied or unauthenticated request.
     /// </summary>
     /// <value>A reason such as <c>not a member of local group '&lt;name&gt;' (&lt;SID&gt;)</c>, or <see langword="null" /> to use the default reason.</value>
-    string Reason { get; set; }
+    string? Reason { get; set; }
 
     /// <summary>
     /// Gets or sets a value that indicates whether a 401 response is an intermediate authentication challenge.
@@ -41,7 +43,7 @@ internal interface IRequestAuditFeature
 internal sealed class RequestAuditFeature : IRequestAuditFeature
 {
     /// <inheritdoc />
-    public string Reason { get; set; }
+    public string? Reason { get; set; }
 
     /// <inheritdoc />
     public bool IsIntermediateChallenge { get; set; }
