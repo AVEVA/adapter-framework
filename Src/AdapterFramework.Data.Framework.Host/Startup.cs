@@ -122,6 +122,10 @@ public class Startup
         // Here are configuration provider, system logger, and log manager that will be registered.
         // These are created here rather than by DI because they're needed .
         var edgeSystemLogger = logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
+        if (edgeSystemLogger is not IRequestAuditLogger requestAuditLogger)
+        {
+            throw new InvalidOperationException("The System logger must support request audit events.");
+        }
 
         if (SystemHost.EnforceBetaTimeout)
         {
@@ -138,6 +142,7 @@ public class Startup
         // System logger, classes should only have an ILogger in their constructor if they need the system logger.
         // Otherwise they should use ILogManager and get their logger from that.
         services.AddSingleton(edgeSystemLogger);
+        services.AddSingleton(requestAuditLogger);
         services.AddSingleton(loggerConfigurator);
         services.AddSingleton<ILogManager>(logManager);
         services.AddSingleton<IComponentIdService>(componentIdService);
@@ -176,6 +181,7 @@ public class Startup
             options.JsonSerializerOptions.Converters.Add(new StringToTimeSpanConverter());
             options.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
         });
+        mvcBuilder.AddMvcOptions(options => options.Filters.Add(new RequestAuditMiddleware.RouteCaptureFilter()));
 
         var componentRegistrationDependencies = new Dictionary<Type, object>()
         {
@@ -220,6 +226,7 @@ public class Startup
     {
         ThrowHelper.ThrowIfArgumentNull(app, nameof(app));
 
+        app.UseRequestAuditMiddleware();
         app.UseAllowRequestsMiddleware();
         app.UseRequestMetricsMiddleware();
         app.UseContentSecurityPolicyMiddleware();
