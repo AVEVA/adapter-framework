@@ -44,4 +44,7 @@ internal static class ConfigurationConstants
 
     internal const int MinPortNumber = 1024;
     internal const int MaxPortNumber = 49151;
+
+    // Matches the installer's HTTPS_HSTS_MAX_AGE_DAYS limit (about 100 years); TimeSpan.FromDays overflows above 10,675,199.
+    internal const int MaxHstsMaxAgeDays = 36500;
 }

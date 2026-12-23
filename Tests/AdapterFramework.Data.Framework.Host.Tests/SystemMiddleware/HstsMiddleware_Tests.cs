@@ -44,6 +44,14 @@ public class HstsMiddleware_Tests
         Assert.Equal("max-age=31536000; includeSubDomains; preload", headers[HeaderNames.StrictTransportSecurity]);
     }
 
+    [Fact]
+    public async Task UseHstsMiddleware_MaxAllowedMaxAge_SendsHeader()
+    {
+        var headers = await InvokePipelineAsync(new HstsSettings { MaxAgeDays = 36500 }, RemoteHost);
+
+        Assert.Equal("max-age=3153600000", headers[HeaderNames.StrictTransportSecurity]);
+    }
+
     [Theory]
     [InlineData("localhost")]
     [InlineData("127.0.0.1")]

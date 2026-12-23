@@ -126,9 +126,9 @@ public static class EdgeSystemHelper
             throw new InvalidOperationException($"{ConfigurationConstants.ApplicationHstsSettingsKey} contains an unknown, misspelled or invalid setting: {ex.Message}", ex);
         }
 
-        if (hstsSettings.MaxAgeDays < 0)
+        if (hstsSettings.MaxAgeDays is < 0 or > ConfigurationConstants.MaxHstsMaxAgeDays)
         {
-            throw new InvalidOperationException($"{ConfigurationConstants.HstsMaxAgeDaysKey} '{hstsSettings.MaxAgeDays}' is invalid. It must be 0 or greater.");
+            throw new InvalidOperationException($"{ConfigurationConstants.HstsMaxAgeDaysKey} '{hstsSettings.MaxAgeDays}' is invalid. It must be between 0 and {ConfigurationConstants.MaxHstsMaxAgeDays}.");
         }
 
         return hstsSettings;

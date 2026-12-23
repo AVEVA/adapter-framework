@@ -206,14 +206,31 @@ public class EdgeSystemHelper_Tests
         Assert.True(settings.Preload);
     }
 
-    [Fact]
-    public void GetHstsSettings_NegativeMaxAgeDays_Throws()
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("36501")]
+    [InlineData("10675200")]
+    [InlineData("2147483647")]
+    public void GetHstsSettings_MaxAgeDaysOutOfRange_Throws(string maxAgeDays)
     {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string> { [ConfigurationConstants.HstsMaxAgeDaysKey] = "-1" })
+            .AddInMemoryCollection(new Dictionary<string, string> { [ConfigurationConstants.HstsMaxAgeDaysKey] = maxAgeDays })
             .Build();
 
-        Assert.Throws<InvalidOperationException>(() => EdgeSystemHelper.GetHstsSettings(configuration));
+        var exception = Assert.Throws<InvalidOperationException>(() => EdgeSystemHelper.GetHstsSettings(configuration));
+        Assert.Contains(ConfigurationConstants.HstsMaxAgeDaysKey, exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(ConfigurationConstants.MaxHstsMaxAgeDays)]
+    public void GetHstsSettings_MaxAgeDaysAtLimits_Accepted(int maxAgeDays)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string> { [ConfigurationConstants.HstsMaxAgeDaysKey] = maxAgeDays.ToString(CultureInfo.InvariantCulture) })
+            .Build();
+
+        Assert.Equal(maxAgeDays, EdgeSystemHelper.GetHstsSettings(configuration).MaxAgeDays);
     }
 
     [Theory]
