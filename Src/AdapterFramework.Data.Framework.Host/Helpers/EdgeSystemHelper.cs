@@ -115,7 +115,16 @@ public static class EdgeSystemHelper
 
     internal static HstsSettings GetHstsSettings(IConfiguration configuration)
     {
-        var hstsSettings = configuration.GetSection(ConfigurationConstants.ApplicationHstsSettingsKey).Get<HstsSettings>() ?? new HstsSettings();
+        HstsSettings hstsSettings;
+        try
+        {
+            hstsSettings = configuration.GetSection(ConfigurationConstants.ApplicationHstsSettingsKey)
+                .Get<HstsSettings>(options => options.ErrorOnUnknownConfiguration = true) ?? new HstsSettings();
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationHstsSettingsKey} contains an unknown, misspelled or invalid setting: {ex.Message}", ex);
+        }
 
         if (hstsSettings.MaxAgeDays < 0)
         {
