@@ -115,6 +115,8 @@ public class Startup
             options.AllowSynchronousIO = true;
         });
 
+        services.AddHstsFromSettings(SystemHost.HstsSettings);
+
         services.AddSingleton<IRequestMetricsTracker, RequestMetricsTracker>();
         services.AddRouting();
         services.AddCors(options =>
@@ -227,6 +229,7 @@ public class Startup
     {
         ThrowHelper.ThrowIfArgumentNull(app, nameof(app));
 
+        app.UseHstsMiddleware(SystemHost.HstsSettings);
         app.UseAllowRequestsMiddleware();
         app.UseRequestMetricsMiddleware();
         app.UseContentSecurityPolicyMiddleware();

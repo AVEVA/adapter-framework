@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -315,6 +315,7 @@ public class SystemConfigurationController_Tests
 
         var statusCodeResult = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, statusCodeResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.GetDiscoveryStates(), Times.Once());
     }
 
     [Fact]
@@ -343,6 +344,7 @@ public class SystemConfigurationController_Tests
 
         var statusCodeResult = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, statusCodeResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.GetDiscoveryState(It.IsAny<string>()), Times.Once());
     }
 
     [Fact]
@@ -399,6 +401,7 @@ public class SystemConfigurationController_Tests
 
         var statusCodeResult = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, statusCodeResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.GetDiscoveryResult(It.IsAny<string>(), It.IsAny<DiscoveryOptions>()), Times.Once());
     }
 
     [Theory]
@@ -851,6 +854,64 @@ public class SystemConfigurationController_Tests
     }
 
     [Theory]
+    [InlineData("{\"autoSelect\":\"yes\"}")]
+    [InlineData("{\"id\":123}")]
+    [InlineData("{\"query\":{\"nested\":true}}")]
+    public void StartDiscovery_WrongFieldType_ReturnsBadRequestWithoutStartingDiscovery_Test(string body)
+    {
+        var mockDiscoveryManager = new Mock<IDataSourceDiscoveryManager>();
+
+        ICollection<string> errors = new List<string>();
+        var configurationRegistry = new RuntimeConfigurationRegistry();
+        configurationRegistry.RegisterDataSourceDiscoveryManager(ComponentId, mockDiscoveryManager.Object);
+
+        var mockConfigurationProvider = new Mock<IConfigurationProvider>();
+        mockConfigurationProvider.Setup(configurationProvider => configurationProvider.IsConfigurationValid(It.IsAny<object>(), out errors))
+            .Returns(true);
+
+        using var configurationController = new SystemConfigurationController(new TestLogger(), configurationRegistry, null);
+        var result = configurationController.StartDiscovery(mockConfigurationProvider.Object, ComponentId, JsonSerializer.Deserialize<JsonElement>(body), null);
+
+        var objectResult = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status400BadRequest, objectResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.StartDiscovery(It.IsAny<DiscoveryState>(), It.IsAny<DiscoveryOptions>()), Times.Never());
+    }
+
+    [Fact]
+    public void GetDiscoveryStateById_SpoofedHostAndForwardedHeaders_ResultUriUnchanged_Test()
+    {
+        const string DiscoveryId = "discovery1";
+        const string ResultUri = "https://adapter01.corp.example.com:5590/api/v1/Configuration/SampleComponent/Discoveries/discovery1/result";
+
+        var discoveryState = new DiscoveryState { Id = DiscoveryId, Status = OperationStatus.Complete, ResultUri = ResultUri };
+        var mockDiscoveryManager = new Mock<IDataSourceDiscoveryManager>();
+        mockDiscoveryManager.Setup(manager => manager.GetDiscoveryState(DiscoveryId)).Returns(new MvcResult(HttpStatusCode.OK, discoveryState));
+
+        var configurationRegistry = new RuntimeConfigurationRegistry();
+        configurationRegistry.RegisterDataSourceDiscoveryManager(ComponentId, mockDiscoveryManager.Object);
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Scheme = "http";
+        httpContext.Request.Host = new HostString("evil.example.com");
+        httpContext.Request.Headers["X-Forwarded-Host"] = "evil.example.com";
+        httpContext.Request.Headers["X-Forwarded-Proto"] = "http";
+        httpContext.Request.Headers["X-Forwarded-For"] = "10.6.6.6";
+        httpContext.Request.Headers["Forwarded"] = "host=evil.example.com;proto=http";
+
+        using var configurationController = new SystemConfigurationController(new TestLogger(), configurationRegistry, null)
+        {
+            ControllerContext = new ControllerContext { HttpContext = httpContext },
+        };
+
+        var result = configurationController.GetDiscoveryStateById(ComponentId, DiscoveryId);
+
+        var objectResult = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status200OK, objectResult.StatusCode);
+        var returnedState = Assert.IsType<DiscoveryState>(objectResult.Value);
+        Assert.Equal(ResultUri, returnedState.ResultUri);
+    }
+
+    [Theory]
     [InlineData("2026-02-06T01:00:23.6068069-05:00", 0, 0, 0, OperationStatus.Active, null)]
     [InlineData(null, 100, 0, 0, OperationStatus.Active, null)]
     [InlineData(null, 0, 100, 0, OperationStatus.Active, null)]
@@ -940,6 +1001,7 @@ public class SystemConfigurationController_Tests
         result = configurationController.DataSelectionOperation(ComponentId, UnsupportedOperationString, ConfigurationId);
         objectResult = Assert.IsType<ObjectResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, objectResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.MergeWithDataSelection(It.IsAny<string>(), It.IsAny<bool>()), Times.Exactly(2));
     }
 
     [Fact]
@@ -2320,6 +2382,7 @@ public class SystemConfigurationController_Tests
         result = configurationController.DeleteDiscovery(NonExistentComponentId, ConfigurationId);
         var statusCodeResult = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, statusCodeResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.DeleteDiscovery(It.IsAny<string>()), Times.Once());
     }
 
     [Fact]
@@ -2341,6 +2404,7 @@ public class SystemConfigurationController_Tests
         result = configurationController.DeleteDiscovery(NonExistentComponentId, ConfigurationId);
         var statusCodeResult = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, statusCodeResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.DeleteDiscovery(It.IsAny<string>()), Times.Never());
     }
 
     [Fact]
@@ -2368,6 +2432,7 @@ public class SystemConfigurationController_Tests
         result = configurationController.DeleteDiscoveryResult(NonExistentComponentId, ConfigurationId);
         var statusCodeResult = Assert.IsType<StatusCodeResult>(result);
         Assert.Equal(StatusCodes.Status404NotFound, statusCodeResult.StatusCode);
+        mockDiscoveryManager.Verify(discoveryManager => discoveryManager.DeleteDiscoveryResult(It.IsAny<string>()), Times.Once());
     }
 
     [Fact]

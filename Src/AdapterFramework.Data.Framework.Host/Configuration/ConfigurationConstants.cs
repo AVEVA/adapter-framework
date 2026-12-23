@@ -20,6 +20,8 @@ internal static class ConfigurationConstants
     internal const string ApplicationPortKey = "ApplicationSettings:Https:Port";
     internal const string ApplicationBindAddressKey = "ApplicationSettings:BindAddress";
     internal const string ApplicationHttpsSettingsKey = "ApplicationSettings:Https";
+    internal const string ApplicationHstsSettingsKey = "ApplicationSettings:Https:Hsts";
+    internal const string HstsMaxAgeDaysKey = "ApplicationSettings:Https:Hsts:MaxAgeDays";
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
     internal const string HttpsServerCertificateSection = "ApplicationSettings:Https:ServerCertificate";
@@ -42,4 +44,7 @@ internal static class ConfigurationConstants
 
     internal const int MinPortNumber = 1024;
     internal const int MaxPortNumber = 49151;
+
+    // Matches the installer's HTTPS_HSTS_MAX_AGE_DAYS limit (about 100 years); TimeSpan.FromDays overflows above 10,675,199.
+    internal const int MaxHstsMaxAgeDays = 36500;
 }

@@ -174,6 +174,98 @@ public class EdgeSystemHelper_Tests
         Assert.Equal(CertificateValidationMode.Strict, settings.ValidationMode);
     }
 
+    [Fact]
+    public void GetHstsSettings_SectionMissing_UsesDefaults()
+    {
+        var settings = EdgeSystemHelper.GetHstsSettings(new ConfigurationBuilder().Build());
+
+        Assert.True(settings.Enabled);
+        Assert.Equal(1, settings.MaxAgeDays);
+        Assert.False(settings.IncludeSubDomains);
+        Assert.False(settings.Preload);
+    }
+
+    [Fact]
+    public void GetHstsSettings_ValuesConfigured_Bind()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                [ConfigurationConstants.ApplicationHstsSettingsKey + ":Enabled"] = "false",
+                [ConfigurationConstants.HstsMaxAgeDaysKey] = "365",
+                [ConfigurationConstants.ApplicationHstsSettingsKey + ":IncludeSubDomains"] = "true",
+                [ConfigurationConstants.ApplicationHstsSettingsKey + ":Preload"] = "true",
+            })
+            .Build();
+
+        var settings = EdgeSystemHelper.GetHstsSettings(configuration);
+
+        Assert.False(settings.Enabled);
+        Assert.Equal(365, settings.MaxAgeDays);
+        Assert.True(settings.IncludeSubDomains);
+        Assert.True(settings.Preload);
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("36501")]
+    [InlineData("10675200")]
+    [InlineData("2147483647")]
+    public void GetHstsSettings_MaxAgeDaysOutOfRange_Throws(string maxAgeDays)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string> { [ConfigurationConstants.HstsMaxAgeDaysKey] = maxAgeDays })
+            .Build();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => EdgeSystemHelper.GetHstsSettings(configuration));
+        Assert.Contains(ConfigurationConstants.HstsMaxAgeDaysKey, exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(ConfigurationConstants.MaxHstsMaxAgeDays)]
+    public void GetHstsSettings_MaxAgeDaysAtLimits_Accepted(int maxAgeDays)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string> { [ConfigurationConstants.HstsMaxAgeDaysKey] = maxAgeDays.ToString(CultureInfo.InvariantCulture) })
+            .Build();
+
+        Assert.Equal(maxAgeDays, EdgeSystemHelper.GetHstsSettings(configuration).MaxAgeDays);
+    }
+
+    [Theory]
+    [InlineData("MaxAgeDay", "365")]
+    [InlineData("Enable", "false")]
+    public void GetHstsSettings_UnknownKey_Throws(string key, string value)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string> { [ConfigurationConstants.ApplicationHstsSettingsKey + ":" + key] = value })
+            .Build();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => EdgeSystemHelper.GetHstsSettings(configuration));
+        Assert.Contains(ConfigurationConstants.ApplicationHstsSettingsKey, exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GetHstsSettings_UnreadableValue_Throws()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string> { [ConfigurationConstants.ApplicationHstsSettingsKey + ":Enabled"] = "yes" })
+            .Build();
+
+        Assert.Throws<InvalidOperationException>(() => EdgeSystemHelper.GetHstsSettings(configuration));
+    }
+
+    [Fact]
+    public void GetHstsSettings_KeysDifferentCase_Bind()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string> { [ConfigurationConstants.ApplicationHstsSettingsKey + ":maxagedays"] = "7" })
+            .Build();
+
+        Assert.Equal(7, EdgeSystemHelper.GetHstsSettings(configuration).MaxAgeDays);
+    }
+
     private static IConfiguration CreateConfiguration(string maxActiveScopes, string bindAddress = "0.0.0.0", int httpsPort = 5590) =>
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string>
