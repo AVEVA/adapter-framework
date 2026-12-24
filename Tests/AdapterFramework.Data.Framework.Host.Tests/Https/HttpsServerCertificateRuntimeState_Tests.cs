@@ -21,6 +21,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using System.Threading.Tasks;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Helpers;
@@ -74,10 +75,10 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
@@ -89,7 +90,7 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         Assert.NotNull(firstCertificate);
 
-        configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = Path.Combine(fixture.WorkingDirectory, "missing.pfx");
+        configuration[ConfigurationConstants.ServerCertificatePathKey] = Path.Combine(fixture.WorkingDirectory, "missing.pfx");
 
         runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
         var secondCertificate = runtimeState.GetActiveCertificate();
@@ -119,11 +120,11 @@ public class HttpsServerCertificateRuntimeState_Tests
         {
             var settings = new Dictionary<string, string>
             {
-                [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Store),
-                [ConfigurationConstants.HttpsServerCertificateThumbprintKey] = storedCertificate.Thumbprint,
-                [ConfigurationConstants.HttpsServerCertificateStoreNameKey] = nameof(StoreName.My),
-                [ConfigurationConstants.HttpsServerCertificateStoreLocationKey] = nameof(StoreLocation.CurrentUser),
-                [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+                [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Store),
+                [ConfigurationConstants.ServerCertificateThumbprintKey] = storedCertificate.Thumbprint,
+                [ConfigurationConstants.ServerCertificateStoreNameKey] = nameof(StoreName.My),
+                [ConfigurationConstants.ServerCertificateStoreLocationKey] = nameof(StoreLocation.CurrentUser),
+                [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
             };
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
             var logger = new TestLogger();
@@ -157,10 +158,10 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
@@ -172,8 +173,8 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         Assert.NotNull(runtimeState.GetActiveCertificate());
 
-        configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = Path.Combine(fixture.WorkingDirectory, "missing.pfx");
-        configuration[ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.Strict);
+        configuration[ConfigurationConstants.ServerCertificatePathKey] = Path.Combine(fixture.WorkingDirectory, "missing.pfx");
+        configuration[ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.Strict);
         currentUtcNow = now.AddDays(2);
 
         runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
@@ -192,10 +193,10 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = Path.Combine(fixture.WorkingDirectory, "missing.pem"),
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = Path.Combine(fixture.WorkingDirectory, "missing.key"),
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = Path.Combine(fixture.WorkingDirectory, "missing.pem"),
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = Path.Combine(fixture.WorkingDirectory, "missing.key"),
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
@@ -204,8 +205,8 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => now);
         runtimeState.RefreshNow("Startup");
 
-        configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath;
-        configuration[ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath;
+        configuration[ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath;
+        configuration[ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath;
 
         runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
 
@@ -222,10 +223,10 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
@@ -234,12 +235,12 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => now);
         runtimeState.RefreshNow("Startup");
 
-        configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = Path.Combine(fixture.WorkingDirectory, "missing.pem");
-        configuration[ConfigurationConstants.HttpsServerCertificateKeyPathKey] = Path.Combine(fixture.WorkingDirectory, "missing.key");
+        configuration[ConfigurationConstants.ServerCertificatePathKey] = Path.Combine(fixture.WorkingDirectory, "missing.pem");
+        configuration[ConfigurationConstants.ServerCertificateKeyPathKey] = Path.Combine(fixture.WorkingDirectory, "missing.key");
         runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
 
-        configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath;
-        configuration[ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath;
+        configuration[ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath;
+        configuration[ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath;
         runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
 
         Assert.Contains(logger.Entries,
@@ -255,10 +256,10 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
@@ -267,8 +268,8 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, logger, utcNowProvider: () => now);
         runtimeState.RefreshNow("Startup");
 
-        configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.SecondCertificatePath;
-        configuration[ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.SecondKeyPath;
+        configuration[ConfigurationConstants.ServerCertificatePathKey] = fixture.SecondCertificatePath;
+        configuration[ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.SecondKeyPath;
         runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
 
         Assert.Contains(logger.Entries,
@@ -285,10 +286,10 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
@@ -311,10 +312,10 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
@@ -348,7 +349,7 @@ public class HttpsServerCertificateRuntimeState_Tests
     {
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = "Bogus",
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = "Bogus",
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, new TestLogger());
@@ -362,10 +363,10 @@ public class HttpsServerCertificateRuntimeState_Tests
         var missingDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "private");
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = "FilePath",
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = Path.Combine(missingDirectory, "server.pem"),
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = Path.Combine(missingDirectory, "server.key"),
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = "FilePath",
+            [ConfigurationConstants.ServerCertificatePathKey] = Path.Combine(missingDirectory, "server.pem"),
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = Path.Combine(missingDirectory, "server.key"),
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
@@ -386,10 +387,10 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = "Path",
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = "Path",
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
@@ -403,8 +404,8 @@ public class HttpsServerCertificateRuntimeState_Tests
         await Task.Delay(TimeSpan.FromSeconds(6));
         Assert.Single(logger.Entries.Where(entry => entry.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)));
 
-        configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.SecondCertificatePath;
-        configuration[ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.SecondKeyPath;
+        configuration[ConfigurationConstants.ServerCertificatePathKey] = fixture.SecondCertificatePath;
+        configuration[ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.SecondKeyPath;
         configuration.Reload();
 
         Assert.True(await WaitUntilAsync(
@@ -419,10 +420,10 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
@@ -443,10 +444,10 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         using var runtimeState = new HttpsServerCertificateRuntimeState(configuration, HostNames, new TestLogger());
@@ -484,10 +485,10 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
@@ -495,7 +496,7 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         // "Startup" is not a debounced reason, so it does not count toward the debounce assertion.
         runtimeState.RefreshNow("Startup");
-        Assert.Single(logger.Entries.Where(e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)));
+        Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
 
         // Two debounced refreshes within the 5 s window.
         runtimeState.QueueCertificateRefresh("HttpsServerCertificateFileChanged");
@@ -504,7 +505,7 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         // After ~3 s, nothing should have refreshed yet (debounce is 5 s).
         await Task.Delay(TimeSpan.FromSeconds(3));
-        Assert.Single(logger.Entries.Where(e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)));
+        Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
 
         // After the window expires, exactly one refresh should have happened.
         Assert.True(await WaitUntilAsync(
@@ -523,10 +524,10 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
@@ -536,7 +537,7 @@ public class HttpsServerCertificateRuntimeState_Tests
             configuredCertificateRetryInterval: TimeSpan.FromMilliseconds(200));
 
         runtimeState.Start();
-        Assert.Single(logger.Entries.Where(e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)));
+        Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
 
         Assert.True(await WaitUntilAsync(
             () => logger.Entries.Count(e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)) >= 2,
@@ -554,10 +555,10 @@ public class HttpsServerCertificateRuntimeState_Tests
 
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
@@ -601,10 +602,10 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
@@ -618,8 +619,8 @@ public class HttpsServerCertificateRuntimeState_Tests
         Assert.NotNull(first);
 
         // Swap to the second certificate -> first becomes retired.
-        configuration[ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.SecondCertificatePath;
-        configuration[ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.SecondKeyPath;
+        configuration[ConfigurationConstants.ServerCertificatePathKey] = fixture.SecondCertificatePath;
+        configuration[ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.SecondKeyPath;
         runtimeState.RefreshNow("HttpsServerCertificateConfigChanged");
 
         // The retired list should contain exactly one generation.
@@ -652,10 +653,10 @@ public class HttpsServerCertificateRuntimeState_Tests
         using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
         var settings = new Dictionary<string, string>
         {
-            [ConfigurationConstants.HttpsServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
-            [ConfigurationConstants.HttpsServerCertificatePathKey] = fixture.CertificatePath,
-            [ConfigurationConstants.HttpsServerCertificateKeyPathKey] = fixture.KeyPath,
-            [ConfigurationConstants.HttpsServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
+            [ConfigurationConstants.ServerCertificateSelectionModeKey] = nameof(CertificateSelectionMode.Path),
+            [ConfigurationConstants.ServerCertificatePathKey] = fixture.CertificatePath,
+            [ConfigurationConstants.ServerCertificateKeyPathKey] = fixture.KeyPath,
+            [ConfigurationConstants.ServerCertificateValidationModeKey] = nameof(CertificateValidationMode.AllowExpiredAndRevoked),
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var logger = new TestLogger();
@@ -693,6 +694,333 @@ public class HttpsServerCertificateRuntimeState_Tests
         Assert.NotSame(firstWatcher, watchers[0]);
     }
 
+    [Fact]
+    public async Task Start_WhenCommandLineSelectsPathAndJsonThumbprintChanges_DoesNotRefresh()
+    {
+        var now = DateTime.UtcNow;
+        using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
+
+        var instanceId = Guid.NewGuid().ToString("N");
+        var appSettingsPath = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instanceId}.json");
+        var appSettingsJson = CreateAppSettingsContent(
+            selectionMode: "Store",
+            path: null,
+            keyPath: null,
+            storeName: "My",
+            storeLocation: "LocalMachine",
+            thumbprint: new string('A', 40),
+            validationMode: "AllowExpiredAndRevoked"
+        );  
+
+        try
+        {
+            File.WriteAllText(appSettingsPath, appSettingsJson);
+            
+            var args = new[]
+            {
+                $"--instance:{instanceId}",
+                $"--httpscertpath:{fixture.CertificatePath}",
+                $"--httpscertkeypath:{fixture.KeyPath}",
+                $"--httpscertvalidationmode:AllowExpiredAndRevoked",
+            };
+
+            var configuration = CommandLineArgumentHelper.CreateConfiguration(
+                args,
+                out var configError,
+                out _,
+                out var commandLineOverridesSelectionMode);
+
+            Assert.Null(configError);
+            Assert.NotNull(configuration);
+            Assert.True(commandLineOverridesSelectionMode, "Test setup assumes the command line overrides SelectionMode.");
+            Assert.Equal(
+                nameof(CertificateSelectionMode.Path),
+                configuration[ConfigurationConstants.ServerCertificateSelectionModeKey],
+                ignoreCase: true);
+            Assert.Equal(
+                new string('A', 40),
+                configuration[ConfigurationConstants.ServerCertificateThumbprintKey]);
+
+            var logger = new TestLogger();
+            using var runtimeState = new HttpsServerCertificateRuntimeState(
+                configuration,
+                HostNames,
+                logger,
+                utcNowProvider: () => now,
+                commandLineOverridesSelectionMode: commandLineOverridesSelectionMode);
+
+            runtimeState.Start();
+            Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
+
+            // Change the unused thumbprint in appsettings.json.
+            var updatedJson = appSettingsJson.Replace(new string('A', 40), new string('B', 40));
+            File.WriteAllText(appSettingsPath, updatedJson);
+            
+            // The reload token fires synchronously, but OnConfigurationChanged only queues
+            // a debounced refresh (5 s). Wait past the debounce window and confirm no refresh.
+            await Task.Delay(TimeSpan.FromSeconds(7));
+
+            Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsPath))
+            {
+                File.Delete(appSettingsPath);
+            }
+        }
+    }
+    
+    [Theory]
+    [InlineData("/temp/newCert.pem", "/temp/newKey.pem")]
+    [InlineData("/temp/newCert.pem", null)]
+    [InlineData(null, "/temp/newKey.pem")]
+    public async Task Start_WhenCommandLineSelectsStoreAndJsonPathChanges_DoesNotRefresh(string newCertPath, string newKeyPath)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        using var certificate = CreateSelfSignedCertificate(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(10));
+        using var storedCertificate = X509CertificateLoader.LoadPkcs12(
+            certificate.Export(X509ContentType.Pfx),
+            password: null,
+            X509KeyStorageFlags.Exportable | X509KeyStorageFlags.PersistKeySet);
+        using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadWrite);
+        store.Add(storedCertificate);
+
+        var instanceId = Guid.NewGuid().ToString("N");
+        var appSettingsPath = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instanceId}.json");
+        var appSettingsJson = CreateAppSettingsContent(
+            selectionMode: "Path",
+            path: "/temp/cert.pem",
+            keyPath: "/temp/key.pem",
+            storeName: null,
+            storeLocation: null,
+            thumbprint: null
+        );
+
+        try
+        {
+            File.WriteAllText(appSettingsPath, appSettingsJson);
+
+            var args = new List<string>
+            {
+                $"--instance:{instanceId}",
+                $"--httpscertthumbprint:{storedCertificate.Thumbprint}",
+                $"--httpscertstorelocation:{StoreLocation.CurrentUser.ToString()}"
+            };
+                        
+            var configuration = CommandLineArgumentHelper.CreateConfiguration(
+                [.. args],
+                out var configError,
+                out _,
+                out var commandLineOverridesSelectionMode);
+
+            Assert.Null(configError);
+            Assert.NotNull(configuration);
+            Assert.True(commandLineOverridesSelectionMode);
+            Assert.Equal(
+                nameof(CertificateSelectionMode.Store),
+                configuration[ConfigurationConstants.ServerCertificateSelectionModeKey],
+                ignoreCase: true);
+
+            var logger = new TestLogger();
+            using var runtimeState = new HttpsServerCertificateRuntimeState(
+                configuration,
+                HostNames,
+                logger,
+                utcNowProvider: () => now,
+                commandLineOverridesSelectionMode: commandLineOverridesSelectionMode);
+
+            runtimeState.Start();
+            Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
+
+            // Change the unused cert path and key path in appsettings.json.
+            var updatedJson = CreateAppSettingsContent(
+                selectionMode: "Path",
+                path: newCertPath,
+                keyPath: newKeyPath,
+                storeName: null,
+                storeLocation: null,
+                thumbprint: null,
+                validationMode: null
+            );
+
+            File.WriteAllText(appSettingsPath, updatedJson);
+            
+            await Task.Delay(TimeSpan.FromSeconds(7));
+            Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
+        }
+        finally
+        {
+            store.Remove(storedCertificate);
+            if (File.Exists(appSettingsPath))
+            {
+                File.Delete(appSettingsPath);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("/temp/newCert.pem", "/temp/newKey.pem")]
+    [InlineData("/temp/newCert.pem", null)]
+    [InlineData(null, "/temp/newKey.pem")]
+    public async Task Start_WhenNoStartupArgsAndJsonSelectsStoreAndJsonPathChanges_DoesNotRefresh(string newCertPath, string newKeyPath)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        using var certificate = CreateSelfSignedCertificate(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(10));
+        using var storedCertificate = X509CertificateLoader.LoadPkcs12(
+            certificate.Export(X509ContentType.Pfx),
+            password: null,
+            X509KeyStorageFlags.Exportable | X509KeyStorageFlags.PersistKeySet);
+        using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadWrite);
+        store.Add(storedCertificate);
+
+        var instanceId = Guid.NewGuid().ToString("N");
+        var appSettingsPath = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instanceId}.json");
+        var appSettingsJson = CreateAppSettingsContent(
+            selectionMode: "Store",
+            path: "/temp/cert.pem",
+            keyPath: "/temp/key.pem",
+            storeName: "My",
+            storeLocation: "CurrentUser",
+            thumbprint: storedCertificate.Thumbprint
+        );
+
+        try
+        {
+            File.WriteAllText(appSettingsPath, appSettingsJson);
+
+            // No startup arguments — selection comes entirely from appsettings.json.
+            var configuration = CommandLineArgumentHelper.CreateConfiguration(
+                [$"--instance:{instanceId}"],
+                out var configError,
+                out _,
+                out var commandLineOverridesSelectionMode);
+
+            Assert.Null(configError);
+            Assert.NotNull(configuration);
+            Assert.False(commandLineOverridesSelectionMode);
+
+            var logger = new TestLogger();
+            using var runtimeState = new HttpsServerCertificateRuntimeState(
+                configuration,
+                HostNames,
+                logger,
+                utcNowProvider: () => now,
+                commandLineOverridesSelectionMode: commandLineOverridesSelectionMode);
+
+            runtimeState.Start();
+            Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
+
+            // Change the unused cert path and key path in appsettings.json.
+            var updatedJson = CreateAppSettingsContent(
+                selectionMode: "Store",
+                path: "/temp/newCert.pem",
+                keyPath: "/temp/newKey.pem",
+                storeName: "My",
+                storeLocation: "CurrentUser",
+                thumbprint: storedCertificate.Thumbprint
+            );
+
+            File.WriteAllText(appSettingsPath, updatedJson);
+
+            await Task.Delay(TimeSpan.FromSeconds(7));
+            Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
+        }
+        finally
+        {
+            store.Remove(storedCertificate);
+            if (File.Exists(appSettingsPath))
+            {
+                File.Delete(appSettingsPath);
+            }
+        }
+    }
+
+    [Fact]    
+    public async Task Start_WhenNoStartupArgsAndJsonSelectsPathAndJsonThumbprintChanges_DoesNotRefresh()
+    {
+        var now = DateTime.UtcNow;
+        using var fixture = new TestCertificateFixture(now.AddDays(-1), now.AddDays(10));
+
+        var instanceId = Guid.NewGuid().ToString("N");
+        var appSettingsPath = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instanceId}.json");
+        var originalThumbprint = new string('A', 40);
+        var updatedThumbprint = new string('B', 40);
+        var appSettingsJson = CreateAppSettingsContent(
+            selectionMode: "Path",
+            path: fixture.CertificatePath,
+            keyPath: fixture.KeyPath,
+            storeName: "My",
+            storeLocation: "CurrentUser",
+            thumbprint: originalThumbprint
+        );
+
+        try
+        {
+            File.WriteAllText(appSettingsPath, appSettingsJson);
+
+            // No startup arguments — selection comes entirely from appsettings.json.
+            var configuration = CommandLineArgumentHelper.CreateConfiguration(
+                [$"--instance:{instanceId}"],
+                out var configError,
+                out _,
+                out var commandLineOverridesSelectionMode);
+
+            Assert.Null(configError);
+            Assert.NotNull(configuration);
+            Assert.False(commandLineOverridesSelectionMode);
+            Assert.Equal(
+                nameof(CertificateSelectionMode.Path),
+                configuration[ConfigurationConstants.ServerCertificateSelectionModeKey],
+                ignoreCase: true);
+
+            var logger = new TestLogger();
+            using var runtimeState = new HttpsServerCertificateRuntimeState(
+                configuration,
+                HostNames,
+                logger,
+                utcNowProvider: () => now,
+                commandLineOverridesSelectionMode: commandLineOverridesSelectionMode);
+
+            runtimeState.Start();
+            Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
+
+            // Change the unused thumbprint in appsettings.json.
+            var updatedJson = CreateAppSettingsContent(
+                selectionMode: "Path",
+                path: fixture.CertificatePath,
+                keyPath: fixture.KeyPath,
+                storeName: "My",
+                storeLocation: "CurrentUser",
+                thumbprint: updatedThumbprint
+            );
+
+            File.WriteAllText(appSettingsPath, updatedJson);
+            
+            await Task.Delay(TimeSpan.FromSeconds(7));
+            Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsPath))
+            {
+                File.Delete(appSettingsPath);
+            }
+        }
+    }
+    
     private static async Task<bool> WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
@@ -797,6 +1125,41 @@ public class HttpsServerCertificateRuntimeState_Tests
         {
             Entries.Add((logLevel, eventId, formatter(state, exception)));
         }
+    }
+
+    private static string CreateAppSettingsContent(
+        string selectionMode,
+        string path,
+        string keyPath,
+        string storeName,
+        string storeLocation,
+        string thumbprint,
+        string validationMode = "AllowExpiredAndRevoked")
+    {
+        var document = new Dictionary<string, object>
+        {
+            ["ApplicationSettings"] = new Dictionary<string, object>
+            {
+                ["ApplicationDataDirectory"] = "Adapters/Platform",
+                ["Port"] = 4567,
+                ["Https"] = new Dictionary<string, object>
+                {
+                    ["Port"] = 4567,
+                    ["ServerCertificate"] = new Dictionary<string, object>
+                    {
+                        ["SelectionMode"] = selectionMode,
+                        ["Path"] = path,
+                        ["KeyPath"] = keyPath,
+                        ["StoreName"] = storeName,
+                        ["StoreLocation"] = storeLocation,
+                        ["Thumbprint"] = thumbprint,
+                        ["ValidationMode"] = validationMode,
+                    },
+                },
+            },
+        };
+
+        return JsonSerializer.Serialize(document, new JsonSerializerOptions { WriteIndented = true });
     }
 
     private sealed class NullScope : IDisposable

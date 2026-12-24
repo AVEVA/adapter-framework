@@ -16,8 +16,7 @@ using System;
 
 namespace AdapterFramework.Data.Framework.Host.Helpers;
 
-#pragma warning disable CA1064 // Exception should be public. Justification: This exception is only used internally.
-internal class HostInitializationException : Exception
+public class HostInitializationException : Exception
 {
     public HostInitializationException()
     {
@@ -31,4 +30,3 @@ internal class HostInitializationException : Exception
     {
     }
 }
-#pragma warning restore

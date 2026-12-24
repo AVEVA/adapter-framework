@@ -86,8 +86,8 @@ internal static class ServerCertificateProvider
                     if (loadedFromStore
                         && reusableStoreCertificate is not null
                         && string.Equals(
-                            NormalizeThumbprint(leaf.Thumbprint),
-                            NormalizeThumbprint(reusableStoreCertificate.Leaf.Thumbprint),
+                            NormalizeThumbprint(leaf.Thumbprint, out var normalizedThumbprint, out var errorMessage) ? normalizedThumbprint : null,
+                            NormalizeThumbprint(reusableStoreCertificate.Leaf.Thumbprint, out var normalizedReusableThumbprint, out var reusableCertErrorMessage) ? normalizedReusableThumbprint : null,
                             StringComparison.Ordinal))
                     {
                         leaf.Dispose();
@@ -199,7 +199,13 @@ internal static class ServerCertificateProvider
         store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
 
         X509Certificate2Collection all = store.Certificates;
-        X509Certificate2Collection matches = all.Find(X509FindType.FindByThumbprint, NormalizeThumbprint(thumbprint), validOnly: false);
+
+        if (!NormalizeThumbprint(thumbprint, out var normalizedThumbprint, out var errorMessage))
+        {
+            throw new InvalidOperationException($"Invalid thumbprint \"{thumbprint}\" provided for certificate store lookup. {errorMessage}");
+        }
+
+        X509Certificate2Collection matches = all.Find(X509FindType.FindByThumbprint, normalizedThumbprint, validOnly: false);
         var result = matches.Count > 0 ? matches[0] : null;
 
         foreach (X509Certificate2 cert in all.Concat(matches))
@@ -238,13 +244,16 @@ internal static class ServerCertificateProvider
         }
     }
 
-    internal static string NormalizeThumbprint(string thumbprint)
+    internal static bool NormalizeThumbprint(string thumbprint, out string normalizedThumbprint, out string errorMessage)
     {
-        if (string.IsNullOrEmpty(thumbprint))
-        {
-            return null;
-        }
+        normalizedThumbprint = null;
+        errorMessage = null;
 
+        if (string.IsNullOrEmpty(thumbprint))
+        {   
+            return false;   
+        }
+                
         var sb = new StringBuilder(thumbprint.Length);
 
         foreach (char c in thumbprint)
@@ -255,6 +264,14 @@ internal static class ServerCertificateProvider
             }
         }
 
-        return sb.ToString();
+        normalizedThumbprint = sb.ToString();
+
+        if (normalizedThumbprint.Length != ConfigurationConstants.CertificateThumbprintLength)
+        {
+            errorMessage = $"The thumbprint must be {ConfigurationConstants.CertificateThumbprintLength} characters long.";
+            return false;
+        }
+
+        return true;
     }
 }

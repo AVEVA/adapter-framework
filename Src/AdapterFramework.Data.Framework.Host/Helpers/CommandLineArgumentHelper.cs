@@ -16,15 +16,19 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Configuration;
 using AdapterFramework.Data.Framework.Host.Configuration;
+using System.Linq;
 
 namespace AdapterFramework.Data.Framework.Host.Helpers;
 
 internal class CommandLineArgumentHelper
 {
-    internal static IConfiguration CreateConfiguration(string[] arguments, out string errorMessage)
+    internal static IConfiguration CreateConfiguration(string[] arguments, out string errorMessage, out string applicationDataDir, out bool commandLineOverridesSelectionMode)
     {
+        applicationDataDir = null;
+        commandLineOverridesSelectionMode = false;
         var configurationBuilder = new ConfigurationBuilder();
         var baseDirectoryName = Path.GetDirectoryName(AppContext.BaseDirectory);
         if (string.IsNullOrWhiteSpace(baseDirectoryName))
@@ -35,61 +39,34 @@ internal class CommandLineArgumentHelper
 
         configurationBuilder.SetBasePath(baseDirectoryName);
         configurationBuilder.AddJsonFile(GetAppSettingsFileName(arguments), optional: false, reloadOnChange: true);
-
-        var configurationValueOverride = new Dictionary<string, string>();
-        foreach (var argument in arguments)
+                
+        using (var jsonConfig = (ConfigurationRoot)configurationBuilder.Build())
         {
-            if (argument.Contains(ConfigurationConstants.ApplicationDataDirectoryParameter, StringComparison.InvariantCultureIgnoreCase))
-            {
-                if (!TryGetStringArgumentValue(argument, ConfigurationConstants.ApplicationDataDirectoryParameter, out var applicationDataDirectory, out errorMessage))
-                {
-                    return null;
-                }
-
-                configurationValueOverride[ConfigurationConstants.ApplicationDataDirectoryKey] = applicationDataDirectory;
-            }
-
-            if (argument.Contains(ConfigurationConstants.ApplicationPortParameter, StringComparison.InvariantCultureIgnoreCase))
-            {
-                var applicationPortString = argument[ConfigurationConstants.ApplicationPortParameter.Length..].Trim();
-                if (!int.TryParse(applicationPortString, out var applicationPort) ||
-                    applicationPort < ConfigurationConstants.MinPortNumber ||
-                    applicationPort > ConfigurationConstants.MaxPortNumber)
-                {
-                    errorMessage = $"Invalid value \"{applicationPortString}\" provided for startup argument {ConfigurationConstants.ApplicationPortParameter}.";
-                    return null;
-                }
-
-                configurationValueOverride[ConfigurationConstants.ApplicationPortKey] = applicationPortString;
-            }
-
-            if (argument.Contains(ConfigurationConstants.DeviceNameParameter, StringComparison.InvariantCultureIgnoreCase))
-            {
-                if (!TryGetStringArgumentValue(argument, ConfigurationConstants.DeviceNameParameter, out var deviceName, out errorMessage))
-                {
-                    return null;
-                }
-
-                configurationValueOverride[ConfigurationConstants.DeviceNameKey] = deviceName;
-            }
+            applicationDataDir = jsonConfig[ConfigurationConstants.ApplicationDataDirectoryKey];
         }
 
+        var configurationValueOverride = new Dictionary<string, string>();
+        string applicationDataDirArgument = arguments.FirstOrDefault(arg => arg.StartsWith(ConfigurationConstants.ApplicationDataDirectoryParameter, StringComparison.InvariantCultureIgnoreCase));
+
+        if (applicationDataDirArgument != null)
+        {
+            if (!StartupArgumentsParser.TryGetStringArgumentValue(applicationDataDirArgument, ConfigurationConstants.ApplicationDataDirectoryParameter, out var applicationDataDirectory, out errorMessage))
+            {                
+                return null;
+            }
+
+            configurationValueOverride[ConfigurationConstants.ApplicationDataDirectoryKey] = applicationDataDirectory;
+            applicationDataDir = applicationDataDirectory;
+        }
+
+        if (!StartupArgumentsParser.Parse(arguments, configurationValueOverride, out errorMessage, out commandLineOverridesSelectionMode))
+        {
+            return null;
+        }
+        
         configurationBuilder.AddInMemoryCollection(configurationValueOverride);
         errorMessage = null;
         return configurationBuilder.Build();
-    }
-
-    private static bool TryGetStringArgumentValue(string inputArgument, string argumentName, out string argumentValue, out string errorMessage)
-    {
-        errorMessage = null;
-        argumentValue = inputArgument[argumentName.Length..].Trim();
-        if (string.IsNullOrWhiteSpace(argumentValue))
-        {
-            errorMessage = $"Invalid input provided for startup argument {argumentName}.";
-            return false;
-        }
-
-        return true;
     }
 
     private static string GetAppSettingsFileName(string[] arguments)
