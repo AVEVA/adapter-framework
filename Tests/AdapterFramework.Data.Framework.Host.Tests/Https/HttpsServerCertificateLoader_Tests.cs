@@ -42,7 +42,7 @@ public class HttpsServerCertificateLoader_Tests
     }
    
     [Fact]
-    public void TryLoad_StoreThumbprint_WhenNotFound_ReturnsCertificateNotFound()
+    public void TryLoad_StoreThumbprint_WhenThumbprintNotValid_ReturnsInvalidThumbprint()
     {
         var configuration = new ServerCertificateSettings
         {
@@ -58,7 +58,7 @@ public class HttpsServerCertificateLoader_Tests
         Assert.False(result.IsSuccess);
         if (OperatingSystem.IsWindows())
         {
-            Assert.Equal("CertificateNotFound", result.FailureCheck);
+            Assert.Contains("Invalid thumbprint", result.FailureCheck);
         }
         else
         {

@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -12,9 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
+using System;
 using System.Threading.Tasks;
 using AdapterFramework.Data.DataModel;
 using AdapterFramework.Data.Framework.Host;
+using AdapterFramework.Data.Framework.Host.Helpers;
 
 namespace AdapterFramework.Data.System.Host;
 
@@ -29,6 +31,14 @@ internal class Program
 #endif
 
         // Start the system host. 
-        await SystemHost.RunAsync(args, enforceBetaTimeout, null, OmfVersion.Omf20);
+        try
+        {
+            await SystemHost.RunAsync(args, enforceBetaTimeout, null, OmfVersion.Omf20);
+        }
+        catch (HostInitializationException ex)
+        {
+            Console.WriteLine($"Host initialization failed: {ex.Message}");
+            Environment.Exit(1);
+        }
     }
 }

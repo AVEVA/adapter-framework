@@ -59,6 +59,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
     private bool _isServingLastKnownGood;
     private bool _started;
     private bool _disposed;
+    private bool _commandLineOverridesSelectionMode;
 
     public HttpsServerCertificateRuntimeState(
         IConfiguration configuration,
@@ -66,7 +67,8 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         ILogger systemLogger,
         Func<DateTime> utcNowProvider = null,
         TimeSpan? configuredCertificateRetryInterval = null,
-        TimeSpan? certificateRetirementGracePeriod = null)
+        TimeSpan? certificateRetirementGracePeriod = null,
+        bool commandLineOverridesSelectionMode = false)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(hostNames);
@@ -78,6 +80,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         _utcNowProvider = utcNowProvider ?? (() => DateTime.UtcNow);
         _configuredCertificateRetryInterval = configuredCertificateRetryInterval ?? ConfiguredCertificateRetryInterval;
         _certificateRetirementGracePeriod = certificateRetirementGracePeriod ?? CertificateRetirementGracePeriod;
+        _commandLineOverridesSelectionMode = commandLineOverridesSelectionMode;
     }
 
     public X509Certificate2 GetActiveCertificate() => _activeGeneration?.Certificate.Leaf;
@@ -181,7 +184,11 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             }
 
             _configurationSnapshot = newSnapshot;
-            QueueCertificateRefresh("HttpsServerCertificateConfigChanged");
+
+            if (_activeGeneration is null || IsRelevantChange(_activeGeneration, newSnapshot))
+            {
+                QueueCertificateRefresh("HttpsServerCertificateConfigChanged");
+            }                
         }
     }
 
@@ -518,7 +525,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             _configuration[ConfigurationConstants.ServerCertificateValidationModeKey]);
     }
 
-    private static string FormatSelector(ServerCertificateSettings configuration)
+    private string FormatSelector(ServerCertificateSettings configuration)
     {
         if (configuration is null)
         {
@@ -526,8 +533,8 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         }
 
         return configuration.SelectionMode == CertificateSelectionMode.Store
-            ? $"Thumbprint '{configuration.Thumbprint}'"
-            : $"Path '{configuration.Path}', key path '{configuration.KeyPath}'";
+            ? $"Thumbprint '{configuration.Thumbprint}'" + (_commandLineOverridesSelectionMode ? " from command line" : null)
+            : $"Path '{configuration.Path}', key path '{configuration.KeyPath}'" + (_commandLineOverridesSelectionMode ? " from command line" : null);
     }
 
     private void ConfigureCertificateFileWatchers(ServerCertificateSettings configuration)
@@ -632,6 +639,55 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
         return OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     }
 
+    private bool IsRelevantChange(CertificateGeneration activeGeneration, CertificateConfigurationSnapshot newSnapshot)
+    {
+        if (!StartupArgumentsParser.TryParseEnumName<CertificateSelectionMode>(newSnapshot.SelectionMode, out var newSnapshotSelectionMode, out string selctionModeErrorMessage))
+        {
+            _systemLogger.LogWarning("Certificate selection mode must be either 'Store' or 'Path'. {SelctionModeErrorMessage}", selctionModeErrorMessage);
+            return false;
+        }
+
+        if (!StartupArgumentsParser.TryParseEnumName<CertificateValidationMode>(newSnapshot.ValidationMode, out var newSnapshotValidationMode, out string validationModeErrorMessage))
+        {
+            _systemLogger.LogWarning("Certificate validation mode must be either 'AllowExpiredAndRevoked' or 'Strict'. {ValidationModeErrorMessage}", validationModeErrorMessage);
+            return false;
+        }
+
+        if (_commandLineOverridesSelectionMode)
+        {
+            return false;
+        }
+        else if (activeGeneration.SelectionMode != newSnapshotSelectionMode)
+        {
+            return true;
+        }
+        else if (activeGeneration.ValidationMode != newSnapshotValidationMode)
+        {
+            return true;
+        }
+        else if (activeGeneration.SelectionMode == CertificateSelectionMode.Store)
+        {
+            if (!ServerCertificateProvider.NormalizeThumbprint(newSnapshot.Thumbprint, out var normalizedThumbprint, out var thumbprintErrorMessage))
+            {
+                _systemLogger.LogWarning("Invalid thumbprint '{Thumbprint}'. {ThumbprintErrorMessage}", newSnapshot.Thumbprint, thumbprintErrorMessage);
+                return false;
+            }
+
+            if (activeGeneration.Thumbprint != normalizedThumbprint)
+            {
+                return true;
+            }
+        }
+        else if (activeGeneration.SelectionMode == CertificateSelectionMode.Path
+                 && (!string.Equals(activeGeneration.CertPath, newSnapshot.Path)
+                     || !string.Equals(activeGeneration.KeyPath, newSnapshot.KeyPath)))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
     private void DisposeCertificateWatchers()
     {
         foreach (var watcher in _certificateFileWatchers)
@@ -694,22 +750,31 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             Certificate = certificate ?? throw new ArgumentNullException(nameof(certificate));
             Context = SslStreamCertificateContext.Create(certificate.Leaf, certificate.Intermediates, offline: true);
             SelectionMode = settings.SelectionMode;
-            Thumbprint = ServerCertificateProvider.NormalizeThumbprint(settings.Thumbprint);
+            Thumbprint = ServerCertificateProvider.NormalizeThumbprint(settings.Thumbprint, out var normalizedThumbprint, out var errorMessage) ? normalizedThumbprint : null;
+            ValidationMode = settings.ValidationMode;
+            CertPath = settings.Path;
+            KeyPath = settings.KeyPath;
         }
 
         public ResolvedServerCertificate Certificate { get; }
 
         public SslStreamCertificateContext Context { get; }
 
-        private CertificateSelectionMode SelectionMode { get; }
+        internal CertificateSelectionMode SelectionMode { get; }
 
-        private string Thumbprint { get; }
+        internal CertificateValidationMode ValidationMode { get; }
+
+        internal string Thumbprint { get; }
+
+        internal string CertPath { get; }
+
+        internal string KeyPath { get; }
 
         public bool MatchesStoreSelector(ServerCertificateSettings settings)
         {
             return settings.SelectionMode == CertificateSelectionMode.Store
                    && SelectionMode == CertificateSelectionMode.Store
-                   && string.Equals(Thumbprint, ServerCertificateProvider.NormalizeThumbprint(settings.Thumbprint), StringComparison.Ordinal);
+                   && string.Equals(Thumbprint, ServerCertificateProvider.NormalizeThumbprint(settings.Thumbprint, out var normalizedThumbprint, out var errorMessage) ? normalizedThumbprint : null, StringComparison.Ordinal);
         }
 
         public void ScheduleRetirement(TimeSpan delay, Action<CertificateGeneration> callback)

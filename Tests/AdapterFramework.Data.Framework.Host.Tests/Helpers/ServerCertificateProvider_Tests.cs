@@ -102,7 +102,7 @@ public sealed class ServerCertificateProvider_Tests : IDisposable
     [InlineData(" 81A8910388C258B611FAF5602BD67F8460D6D1C7\t")]
     public void NormalizeThumbprint_RemovesNonHexAndUpperCases(string input)
     {
-        Assert.Equal("81A8910388C258B611FAF5602BD67F8460D6D1C7", ServerCertificateProvider.NormalizeThumbprint(input));
+        Assert.Equal("81A8910388C258B611FAF5602BD67F8460D6D1C7", ServerCertificateProvider.NormalizeThumbprint(input, out var normalizedThumbprint, out var errorMessage) ? normalizedThumbprint : null);
     }
 
     public void Dispose()

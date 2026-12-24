@@ -50,6 +50,7 @@ public static class SystemHost
     private const string DefaultServiceName = "AVEVA Adapter Framework";
     private const long MaxRequestBodySizeBytes = 64_000_000;
     private static IConfiguration _configuration;
+    private static bool _commandLineOverridesSelectionMode;
     private static string _loggingDirectoryPath;
     private static LogManager _logManager;
     private static ILogger _systemLogger;
@@ -83,11 +84,11 @@ public static class SystemHost
         BetaTimeoutDate = betaTimeoutDate;
         OmfVersion = omfVersion;
 
-        _configuration = CommandLineArgumentHelper.CreateConfiguration(args, out var configErrorMessage, out string applicationDataDir);
+        _configuration = CommandLineArgumentHelper.CreateConfiguration(args, out var configErrorMessage, out string applicationDataDir, out _commandLineOverridesSelectionMode);
         if (string.IsNullOrWhiteSpace(applicationDataDir))
         {
             Console.WriteLine($"ApplicationDataDirectory is not configured. {configErrorMessage}");
-            Environment.Exit(1);
+            throw new HostInitializationException(configErrorMessage);
         }
 
         ApplicationDataDirectory = applicationDataDir;
@@ -99,7 +100,7 @@ public static class SystemHost
         if (_configuration == null)
         {
             _systemLogger.LogCritical(configErrorMessage);
-            Environment.Exit(1);
+            throw new HostInitializationException(configErrorMessage);
         }
 
         MachineName = _configuration.GetValue<string>(ConfigurationConstants.DeviceNameKey) ?? SystemInformationResolver.GetMachineName();
@@ -132,14 +133,14 @@ public static class SystemHost
             if (ex is HostInitializationException)
             {   
                 _systemLogger?.LogCritical(ex.InnerException, ex.Message);
-                Environment.Exit(1);
+                throw new HostInitializationException(ex.Message, ex.InnerException);
             }
 
             if (ex.InnerException is AddressInUseException)
             {
-                // We don't want to restart in this case, so the exception is only logged.
-                _aspNetLogger?.LogCritical(ex.InnerException, "Specified port is already in use.");
-                Environment.Exit(1);
+                var message = "Specified port is already in use.";
+                _aspNetLogger?.LogCritical(ex.InnerException, message);
+                throw new HostInitializationException(message, ex.InnerException);
             }
 
             _aspNetLogger?.LogCritical(ex, "Unexpected exception occurred.");
@@ -169,7 +170,7 @@ public static class SystemHost
             }
 
             BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, hostNames.FQDN ?? hostNames.ShortName, Port);
-            _httpsServerCertificateRuntimeState = new HttpsServerCertificateRuntimeState(_configuration, hostNames, _systemLogger);
+            _httpsServerCertificateRuntimeState = new HttpsServerCertificateRuntimeState(_configuration, hostNames, _systemLogger, null, null, null, _commandLineOverridesSelectionMode);
             _httpsServerCertificateRuntimeState.Start();
         }
         catch (Exception e)

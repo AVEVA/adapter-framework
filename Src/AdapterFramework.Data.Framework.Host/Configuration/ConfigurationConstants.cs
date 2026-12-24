@@ -30,10 +30,10 @@ internal static class ConfigurationConstants
     internal const string ServerCertificatePathKey = "ApplicationSettings:Https:ServerCertificate:Path";
     internal const string ServerCertificateKeyPathKey = "ApplicationSettings:Https:ServerCertificate:KeyPath";
     internal const string ServerCertificateValidationModeKey = "ApplicationSettings:Https:ServerCertificate:ValidationMode";
-    internal const string HstsEnabledKey = "ApplicationSettings:Https:ServerCertificate:Hsts:Enabled";
-    internal const string HstsMaxAgeDaysKey = "ApplicationSettings:Https:ServerCertificate:Hsts:Maxagedays";
-    internal const string HstsIncludeSubdomainsKey = "ApplicationSettings:Https:ServerCertificate:Hsts:Includesubdomains";
-    internal const string HstsPreloadKey = "ApplicationSettings:Https:ServerCertificate:Hsts:Preload";
+    internal const string HstsEnabledKey = "ApplicationSettings:Https:Hsts:Enabled";
+    internal const string HstsMaxAgeDaysKey = "ApplicationSettings:Https:Hsts:Maxagedays";
+    internal const string HstsIncludeSubdomainsKey = "ApplicationSettings:Https:Hsts:Includesubdomains";
+    internal const string HstsPreloadKey = "ApplicationSettings:Https:Hsts:Preload";
     internal const string DefaultAppSettingsFileName = "appsettings.json";
     internal const string AppSettingsFileTemplate = "appsettings.{0}.json";
     internal const string DefaultInstanceId = "1";

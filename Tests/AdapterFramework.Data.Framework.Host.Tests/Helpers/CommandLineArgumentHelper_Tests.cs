@@ -70,7 +70,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             argumentList.Add($"{AppDataDirectoryKeyword}{dataDirectoryArgument}");
             argumentList.Add($"{PortKeyword}{portArgument}");
             argumentList.Add($"{DeviceNameKeyword}{machineNameArgument}");
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _);
             Assert.NotEmpty(error);
             Assert.Null(config);
         }
@@ -108,6 +108,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [InlineData("--httpscertthumbprint:ABCDEF1234567890ABCDEF1234567890ABCDEF12AAAA", null, null, null, null)]
     // Thumbprint empty value
     [InlineData("--httpscertthumbprint:", null, null, null, null)]
+    // Thumbprint argument name missing ending colon
+    [InlineData("--httpscertthumbprint", null, null, null, null)]
     // Cert path without key path
     [InlineData(null, "--httpscertpath:/tmp/cert.pem", null, null, null)]
     // Key path without cert path
@@ -165,7 +167,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(validationModeArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error, out var _);
+            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error, out var _, out var _);
             Assert.NotEmpty(error);
             Assert.Null(config);
         }
@@ -224,7 +226,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(hstsPreloadArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _);    
             Assert.NotEmpty(error);
             Assert.Null(config);
         }
@@ -233,6 +235,81 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             if (File.Exists(appSettingsFilePath))
             {
                 File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]   // invalid cert argument BEFORE --applicationdatadirectory:
+    [InlineData(false)]  // invalid cert argument AFTER  --applicationdatadirectory:
+    public void CreateConfiguration_InvalidArgument_OrderRelativeToApplicationDataDirectory_ProducesSameFailure(bool invalidArgumentFirst)
+    {
+        var instanceId = Guid.NewGuid().ToString("N");
+        var appSettingsPath = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instanceId}.json");
+        var dataDirectory = Path.Combine(Path.GetTempPath(), instanceId);
+        Directory.CreateDirectory(dataDirectory);
+
+        var appSettingsJson = """
+        {
+          "ApplicationSettings": {
+            "ApplicationDataDirectory": "Adapters/Platform",
+            "Port": 4567,
+            "Https": {
+              "Port": 4567,
+              "ServerCertificate": {
+                "SelectionMode": "Store",
+                "Thumbprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "ValidationMode": "AllowExpiredAndRevoked"
+              }
+            }
+          }
+        }
+        """;
+
+        try
+        {
+            File.WriteAllText(appSettingsPath, appSettingsJson);
+
+            var invalidCertificateArgument = $"--httpscertthumbprint:ABCDEF";
+            var applicationDataDirectoryArgument = $"--applicationdatadirectory:{dataDirectory}";
+
+            var args = invalidArgumentFirst
+                ? new[]
+                    {
+                    $"--instance:{instanceId}",
+                    invalidCertificateArgument,
+                    applicationDataDirectoryArgument,
+                    }
+                : new[]
+                    {
+                    $"--instance:{instanceId}",
+                    applicationDataDirectoryArgument,
+                    invalidCertificateArgument,
+                    };
+
+            var configuration = CommandLineArgumentHelper.CreateConfiguration(
+                args,
+                out var errorMessage,
+                out var resolvedApplicationDataDir,
+                out var commandLineOverridesSelectionMode);
+
+            
+            // In both orders, the application data directory is resolved from the command line argument, not from the appsettings.json.
+            Assert.Null(configuration);
+            Assert.False(string.IsNullOrWhiteSpace(errorMessage));
+            Assert.Equal(dataDirectory, resolvedApplicationDataDir);
+            Assert.False(commandLineOverridesSelectionMode);
+        }
+        finally
+        {
+            if (File.Exists(appSettingsPath))
+            {
+                File.Delete(appSettingsPath);
+            }
+
+            if (Directory.Exists(dataDirectory))
+            {
+                Directory.Delete(dataDirectory, recursive: true);
             }
         }
     }
@@ -270,7 +347,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add($"{DeviceNameKeyword.ToUpperInvariant()}{machineNameArgument}");
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _);
             Assert.Null(error);
             Assert.NotNull(config);
 
@@ -369,14 +446,14 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(validationModeArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _);
             Assert.Null(error);
             Assert.NotNull(config);
 
             if (thumbprintArgument != null)
             {
                 var expectedThumbprint = ServerCertificateProvider.NormalizeThumbprint(
-                    thumbprintArgument[ConfigurationConstants.ServerCertificateThumbprintParameter.Length..]);
+                    thumbprintArgument[ConfigurationConstants.ServerCertificateThumbprintParameter.Length..], out var normalizedThumbprint, out var errorMessage) ? normalizedThumbprint : null;
 
                 Assert.Equal(expectedThumbprint, config.GetValue<string>(ConfigurationConstants.ServerCertificateThumbprintKey));
                 Assert.Null(config.GetValue<string>(ConfigurationConstants.ServerCertificatePathKey));
@@ -456,7 +533,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(hstsPreloadArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _);
             Assert.Null(error);
             Assert.NotNull(config);
 
@@ -490,6 +567,68 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             {
                 File.Delete(appSettingsFilePath);
             }
+        }
+    }
+
+    [Theory]
+    [InlineData(null, CertificateValidationMode.Strict, true)]
+    [InlineData("--HttpsCertValidationMode:AllowExpiredAndRevoked", CertificateValidationMode.AllowExpiredAndRevoked, true)]
+    [InlineData("--HttpsCertValidationMode:allowExpiredAndRevoked", CertificateValidationMode.AllowExpiredAndRevoked, true)]
+    [InlineData(null, CertificateValidationMode.Strict, false)]
+    internal void CreateConfiguration_CertificateArguments_OverrideSettingsWithoutPersisting(
+        string validationModeArgument,
+        CertificateValidationMode expectedMode,
+        bool hstsEnabled)
+
+    {
+        var instanceId = Guid.NewGuid().ToString("N");
+        var settingsPath = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instanceId}.json");
+        var fileThumbprint = new string('A', 40);
+        var launchThumbprint = new string('B', 40);
+        var originalJson = $$"""
+        {
+          "ApplicationSettings": {
+            "Https": {
+              "ServerCertificate": {
+                "SelectionMode": "Store",
+                "Thumbprint": "{{fileThumbprint}}",
+                "ValidationMode": "Strict"
+              },
+              "Hsts": {
+                "Enabled": true
+              }
+            }
+          }
+        }
+        """;
+
+        try
+        {
+            File.WriteAllText(settingsPath, originalJson);
+            var args = new List<string>
+            {
+                $"--instance:{instanceId}",
+                $"--HttpsCertThumbprint:{launchThumbprint}",
+                $"--HttpsHstsEnabled:" + (hstsEnabled ? "true" : "false")
+            };
+
+            if (validationModeArgument is not null)
+            {
+                args.Add(validationModeArgument);
+            }
+
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. args], out var error, out _, out _);
+            using var configLifetime = config as IDisposable;
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal(launchThumbprint, config[ConfigurationConstants.ServerCertificateThumbprintKey]);
+            Assert.Equal(expectedMode, config.GetValue<CertificateValidationMode>(ConfigurationConstants.ServerCertificateValidationModeKey));
+            Assert.Equal(hstsEnabled, config.GetValue<bool>(ConfigurationConstants.HstsEnabledKey));
+            Assert.Equal(originalJson, File.ReadAllText(settingsPath));
+        }
+        finally
+        {
+            File.Delete(settingsPath);
         }
     }
 
