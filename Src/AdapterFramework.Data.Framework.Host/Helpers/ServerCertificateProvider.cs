@@ -195,16 +195,15 @@ internal static class ServerCertificateProvider
             return null;
         }
 
-        using var store = new X509Store(storeName, storeLocation);
-        store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
-
-        X509Certificate2Collection all = store.Certificates;
-
         if (!NormalizeThumbprint(thumbprint, out var normalizedThumbprint, out var errorMessage))
         {
             throw new InvalidOperationException($"Invalid thumbprint \"{thumbprint}\" provided for certificate store lookup. {errorMessage}");
         }
 
+        using var store = new X509Store(storeName, storeLocation);
+        store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+
+        X509Certificate2Collection all = store.Certificates;
         X509Certificate2Collection matches = all.Find(X509FindType.FindByThumbprint, normalizedThumbprint, validOnly: false);
         var result = matches.Count > 0 ? matches[0] : null;
 
