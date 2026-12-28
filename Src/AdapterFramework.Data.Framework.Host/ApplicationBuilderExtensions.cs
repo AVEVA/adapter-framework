@@ -19,6 +19,11 @@ namespace AdapterFramework.Data.Framework.Host;
 
 public static class ApplicationBuilderExtensions
 {
+    internal static IApplicationBuilder UseRequestAuditMiddleware(this IApplicationBuilder app)
+    {
+        return app.UseMiddleware<RequestAuditMiddleware>();
+    }
+
     public static IApplicationBuilder UseRequestMetricsMiddleware(this IApplicationBuilder app)
     {
         return app.UseMiddleware<RequestMetricsMiddleware>();

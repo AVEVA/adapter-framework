@@ -64,6 +64,59 @@ public class DataFrameworkLogger_Tests
     }
 
     [Fact]
+    public void LogRequestAudit_WritesStructuredEventWithOptionalRouteFields()
+    {
+        var logSource = $"AuditTest_{Guid.NewGuid():N}";
+        var folder = GetLoggerDirectoryPath();
+
+        try
+        {
+            using (var logger = new DataFrameworkLogger(logSource, new LoggerConfiguration(), folder))
+            {
+                logger.LogRequestAudit(LogLevel.Information, new RequestAuditEvent
+                {
+                    Subject = "test caller",
+                    SubjectSid = "S-1-5-21-1",
+                    Mechanism = "Kerberos",
+                    RemoteIp = "127.0.0.1",
+                    Method = "PUT",
+                    RouteTemplate = "api/v1/Configuration/{componentId}/{facet}",
+                    ComponentId = "adapter01",
+                    StatusCode = 204,
+                    Outcome = "Succeeded",
+                    DurationMs = 12.3456,
+                    TraceId = "trace-123",
+                    Facet = "Logging",
+                });
+            }
+
+            var logFile = Assert.Single(Directory.GetFiles(folder, $"{logSource}-*.txt"));
+            var loggedText = File.ReadAllText(logFile);
+
+            Assert.Contains(
+                "RequestAudit Subject=\"test caller\" SubjectSid=\"S-1-5-21-1\" Mechanism=\"Kerberos\" RemoteIp=\"127.0.0.1\" Method=\"PUT\"",
+                loggedText,
+                StringComparison.Ordinal);
+            Assert.Contains(
+                "StatusCode=204 Outcome=\"Succeeded\" DurationMs=12.346 TraceId=\"trace-123\"",
+                loggedText,
+                StringComparison.Ordinal);
+            Assert.Contains("Facet=\"Logging\"", loggedText, StringComparison.Ordinal);
+            Assert.DoesNotContain("Function=", loggedText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                foreach (var logFile in Directory.GetFiles(folder, $"{logSource}-*.txt"))
+                {
+                    File.Delete(logFile);
+                }
+            }
+        }
+    }
+
+    [Fact]
     public void Logger_BeginScope()
     {
         var logConfiguration = new LoggerConfiguration();
