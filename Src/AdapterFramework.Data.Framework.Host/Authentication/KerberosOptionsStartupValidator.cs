@@ -15,12 +15,14 @@
 
 using System;
 using System.DirectoryServices.AccountManagement;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Principal;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Helpers;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -138,13 +140,24 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
         // Fail if the local group name or SID is not specified
         if (string.IsNullOrWhiteSpace(options.Kerberos?.LocalGroup?.Name))
         {
-            return FailValidation($"{ConfigurationConstants.KerberosLocalGroupNameKey} is required on Windows.");
+            return FailValidation(RequiredValueMessage(
+                ConfigurationConstants.KerberosLocalGroupNameKey,
+                ConfigurationConstants.KerberosLocalGroupParameter));
         }
+
         if (string.IsNullOrWhiteSpace(options.Kerberos?.LocalGroup?.Sid))
         {
-            return FailValidation(
-                $"{ConfigurationConstants.KerberosLocalGroupSidKey} is required on Windows.");
+            return FailValidation(RequiredValueMessage(
+                ConfigurationConstants.KerberosLocalGroupSidKey,
+                ConfigurationConstants.KerberosLocalGroupSidParameter));
         }
+
+        var nameSourceSuffix = SourceSuffix(
+            ConfigurationConstants.KerberosLocalGroupNameKey,
+            ConfigurationConstants.KerberosLocalGroupParameter);
+        var sidSourceSuffix = SourceSuffix(
+            ConfigurationConstants.KerberosLocalGroupSidKey,
+            ConfigurationConstants.KerberosLocalGroupSidParameter);
 
         // The platform guard is injectable for tests; in the code, this is only reachable on Windows
 #pragma warning disable CA1416
@@ -158,7 +171,7 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
         catch (ArgumentException ex)
         {
             return FailValidation(
-                $"The configured SID is invalid: " + ex.Message);
+                $"The SID{sidSourceSuffix} is invalid: {ex.Message}");
         }
 
         try
@@ -168,20 +181,21 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
             if (localGroup == null)
             {
                 return FailValidation(
-                    $"The Windows local security group " +
-                    $"'{options.Kerberos.LocalGroup.Name}' does not exist.");
+                    $"The Windows local security group name " +
+                    $"'{options.Kerberos.LocalGroup.Name}'{nameSourceSuffix} does not exist.");
             }
             else if (localGroup.Sid == null)
             {
                 return FailValidation(
-                    $"The Windows local security group " +
-                    $"'{options.Kerberos.LocalGroup.Name}' has no SID.");
+                    $"The Windows local security group name " +
+                    $"'{options.Kerberos.LocalGroup.Name}'{nameSourceSuffix} has no SID.");
             }
             else if (configuredSid == null || !configuredSid.Equals(localGroup.Sid))
             {
                 return FailValidation(
-                    $"The Windows local security group " +
-                    $"'{options.Kerberos.LocalGroup.Name}' SID does not match the configured SID.");
+                    $"The Windows local security group name '{options.Kerberos.LocalGroup.Name}'{nameSourceSuffix} " +
+                    $"resolves to SID '{localGroup.Sid}', which does not match configured SID " +
+                    $"'{options.Kerberos.LocalGroup.Sid}'{sidSourceSuffix}.");
             }
 
             if (localGroup?.HasMembers is false)
@@ -194,13 +208,13 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
         {
             return FailValidation(
                 $"Unable to validate Windows security group " +
-                $"'{options.Kerberos.LocalGroup.Name}': {ex.Message}");
+                $"name '{options.Kerberos.LocalGroup.Name}'{nameSourceSuffix}: {ex.Message}");
         }
         catch (UnauthorizedAccessException ex)
         {
             return FailValidation(
                 $"Access was denied while validating Windows " +
-                $"security group '{options.Kerberos.LocalGroup.Name}': " +
+                $"security group name '{options.Kerberos.LocalGroup.Name}'{nameSourceSuffix}: " +
                 ex.Message);
         }
 #pragma warning restore CA1416
@@ -287,6 +301,68 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
     {
         _systemLogger.LogCritical("Kerberos startup validation failed: {Reason}", message);
         return ValidateOptionsResult.Fail(message);
+    }
+
+    private string RequiredValueMessage(string configurationKey, string argument)
+    {
+        if (_configuration?[configurationKey] == null)
+        {
+            return $"{configurationKey} is required on Windows. Set it in appsettings.json or pass {argument}<value>.";
+        }
+
+        var source = FindProvider(_configuration, configurationKey);
+        var sourceDescription = source == null
+            ? "configuration"
+            : DescribeSource(source, argument);
+        return $"{configurationKey} from {sourceDescription} is blank and is required on Windows.";
+    }
+
+    private string SourceSuffix(string configurationKey, string argument)
+    {
+        var provider = FindProvider(_configuration, configurationKey);
+        return provider == null
+            ? string.Empty
+            : $" from {DescribeSource(provider, argument)}";
+    }
+
+    private static string DescribeSource(IConfigurationProvider provider, string argument)
+    {
+        if (provider is StartupArgumentConfigurationProvider)
+        {
+            return $"startup argument {argument.TrimEnd(':')}";
+        }
+
+        if (provider is JsonConfigurationProvider jsonProvider)
+        {
+            return jsonProvider.Source.Path;
+        }
+
+        return "configuration";
+    }
+
+    private static IConfigurationProvider FindProvider(IConfiguration configuration, string key)
+    {
+        if (configuration is not IConfigurationRoot root)
+        {
+            return null;
+        }
+
+        foreach (var provider in root.Providers.Reverse())
+        {
+            if (!provider.TryGet(key, out _))
+            {
+                continue;
+            }
+
+            if (provider is ChainedConfigurationProvider chained)
+            {
+                return FindProvider(chained.Configuration, key) ?? provider;
+            }
+
+            return provider;
+        }
+
+        return null;
     }
 }
 

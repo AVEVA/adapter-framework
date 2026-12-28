@@ -85,6 +85,7 @@ public static class SystemHost
         if (_configuration == null)
         {
             Console.WriteLine(configErrorMessage);
+            Environment.ExitCode = 1;
             return;
         }
 

@@ -84,9 +84,10 @@ internal class CommandLineArgumentHelper
 
             foreach (var (parameter, configurationKey) in kerberosArgumentMappings)
             {
-                if (argument.Equals(parameter[..^1], StringComparison.OrdinalIgnoreCase))
+                var parameterName = parameter.TrimEnd(':');
+                if (argument.Equals(parameterName, StringComparison.OrdinalIgnoreCase))
                 {
-                    errorMessage = $"Invalid input provided for startup argument {parameter} Expected {parameter}<value>.";
+                    errorMessage = $"Invalid input provided for startup argument {parameter.TrimEnd(':')}. Expected {parameter}<value>.";
                     return null;
                 }
 
@@ -104,7 +105,7 @@ internal class CommandLineArgumentHelper
                 break;
             }
         }
-        configurationBuilder.AddInMemoryCollection(configurationValueOverride);
+        configurationBuilder.Add(new StartupArgumentConfigurationSource(configurationValueOverride));
         errorMessage = null;
         return configurationBuilder.Build();
     }
@@ -115,7 +116,7 @@ internal class CommandLineArgumentHelper
         argumentValue = inputArgument[argumentName.Length..].Trim();
         if (string.IsNullOrWhiteSpace(argumentValue))
         {
-            errorMessage = $"Invalid input provided for startup argument {argumentName}.";
+            errorMessage = $"Startup argument {argumentName.TrimEnd(':')} requires a value. Expected format: {argumentName}<value>.";
             return false;
         }
 
