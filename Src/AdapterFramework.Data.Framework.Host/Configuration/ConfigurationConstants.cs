@@ -20,6 +20,7 @@ internal static class ConfigurationConstants
     internal const string ApplicationPortKey = "ApplicationSettings:Https:Port";
     internal const string ApplicationBindAddressKey = "ApplicationSettings:BindAddress";
     internal const string ApplicationHttpsSettingsKey = "ApplicationSettings:Https";
+    internal const string ApplicationHstsSettingsKey = "ApplicationSettings:Https:Hsts";    
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
     internal const string HttpsServerCertificateSection = "ApplicationSettings:Https:ServerCertificate";
@@ -31,8 +32,8 @@ internal static class ConfigurationConstants
     internal const string ServerCertificateKeyPathKey = "ApplicationSettings:Https:ServerCertificate:KeyPath";
     internal const string ServerCertificateValidationModeKey = "ApplicationSettings:Https:ServerCertificate:ValidationMode";
     internal const string HstsEnabledKey = "ApplicationSettings:Https:Hsts:Enabled";
-    internal const string HstsMaxAgeDaysKey = "ApplicationSettings:Https:Hsts:Maxagedays";
-    internal const string HstsIncludeSubdomainsKey = "ApplicationSettings:Https:Hsts:Includesubdomains";
+    internal const string HstsMaxAgeDaysKey = "ApplicationSettings:Https:Hsts:MaxAgeDays";
+    internal const string HstsIncludeSubdomainsKey = "ApplicationSettings:Https:Hsts:IncludeSubdomains";
     internal const string HstsPreloadKey = "ApplicationSettings:Https:Hsts:Preload";
     internal const string DefaultAppSettingsFileName = "appsettings.json";
     internal const string AppSettingsFileTemplate = "appsettings.{0}.json";
@@ -56,4 +57,7 @@ internal static class ConfigurationConstants
     internal const int MinPortNumber = 1024;
     internal const int MaxPortNumber = 49151;
     internal const int CertificateThumbprintLength = 40;
+
+    // Matches the installer's HTTPS_HSTS_MAX_AGE_DAYS limit (about 100 years); TimeSpan.FromDays overflows above 10,675,199.
+    internal const int MaxHstsMaxAgeDays = 36500;
 }

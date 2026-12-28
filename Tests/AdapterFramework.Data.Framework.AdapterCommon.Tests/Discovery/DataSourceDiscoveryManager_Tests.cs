@@ -537,6 +537,39 @@ public class DataSourceDiscoveryManager_Tests
         Assert.True(discoveryState.Status.Equals(OperationStatus.Complete));
     }
 
+    [Theory]
+    [InlineData("https://adapter01.corp.example.com:5590")]
+    [InlineData("https://127.0.0.1:5590")]
+    public void StartDiscovery_Completes_ResultUriUsesConfiguredHttpsBaseAddress_Test(string baseAddress)
+    {
+        var discoveryState = new DiscoveryState { Id = DiscoveryId };
+
+        var mockGetDataSourceFunction = new Mock<Func<TestDataSourceConfiguration>>();
+        mockGetDataSourceFunction.Setup(x => x.Invoke()).Returns(new TestDataSourceConfiguration());
+
+        using var discoveryManager = CreateDataSourceDiscoveryManager<TestDataSourceConfiguration, TestDataSelectionWithId>(ComponentId, baseAddress, null,
+            out var mockConfigurationProvider, out _, out _, out _, mockGetDataSourceFunction);
+
+        mockConfigurationProvider.Setup(x => x.TrySaveDiscoveryResult(ComponentId, DiscoveryId, It.IsAny<TestDataSelectionWithId[]>(),
+                out It.Ref<ICollection<string>>.IsAny)).Callback(new TrySaveDiscoveryResultConfigCallback((string cid, string discoveryId,
+                TestDataSelectionWithId[] discoveryResult0, out ICollection<string> errors) =>
+                {
+                    errors = new List<string>();
+                })).Returns(true);
+
+        mockConfigurationProvider.Setup(x => x.TrySaveConfiguration(It.IsAny<string>(), CommonConstants.DiscoveriesConfigurationName,
+                    It.IsAny<DiscoveryState[]>(), out It.Ref<ICollection<string>>.IsAny)).Callback(new SaveDiscoveryStateConfigCallback((string id, string name,
+                DiscoveryState[] configs, out ICollection<string> errors) =>
+                    {
+                        errors = new List<string>();
+                    })).Returns(true);
+
+        discoveryManager.StartDiscovery(discoveryState, null);
+        Assert.True(SpinWait.SpinUntil(() => discoveryState.Status.Equals(OperationStatus.Complete), DiscoveryStateChangeTimeout));
+
+        Assert.Equal($"{baseAddress}/api/v1/Configuration/{ComponentId}/Discoveries/{DiscoveryId}/result", discoveryState.ResultUri);
+    }
+
     [Fact]
     public void StartDiscovery_Fails_When_Same_Id_Already_Active_Test()
     {
