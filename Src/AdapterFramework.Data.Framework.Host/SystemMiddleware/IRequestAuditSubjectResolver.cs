@@ -15,11 +15,12 @@
 #nullable enable
 
 using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
 
 namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
 
 /// <summary>
-/// Resolves the audited caller identity for an authenticated principal produced by one authentication mode.
+/// Resolves the audited caller identity, and classifies handshake challenges, for one authentication mode.
 /// </summary>
 /// <remarks>
 /// The active authentication mode (for example Kerberos or OpenID Connect Bearer) registers its resolver in
@@ -36,6 +37,14 @@ internal interface IRequestAuditSubjectResolver
     /// <param name="subject">When this method returns, contains the resolved subject if the principal was recognized. This parameter is treated as uninitialized.</param>
     /// <returns><see langword="true" /> if this resolver recognized the principal; otherwise, <see langword="false" />.</returns>
     bool TryResolve(ClaimsPrincipal principal, out RequestAuditSubject subject);
+
+    /// <summary>
+    /// Determines whether a 401 response is an intermediate step of the mode's authentication handshake.
+    /// </summary>
+    /// <param name="context">The HTTP request context after the response status and headers are set.</param>
+    /// <returns><see langword="true" /> if the 401 continues the handshake and must not be audited; otherwise, <see langword="false" />.</returns>
+    /// <remarks>The default treats every 401 as final, which suits single-round-trip schemes such as Bearer.</remarks>
+    bool IsIntermediateChallenge(HttpContext context) => false;
 }
 
 /// <summary>

@@ -18,7 +18,9 @@ using System.Collections.Generic;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using AdapterFramework.Data.Framework.Host.Authentication;
+using AdapterFramework.Data.Framework.Host.SystemMiddleware;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Xunit;
@@ -70,6 +72,38 @@ public class AccessAdapterAuthorizationHandler_Identity_Tests
                 evaluator => evaluator.IsMember(It.IsAny<ClaimsPrincipal>()),
                 Times.Never);
         }
+    }
+
+    [Theory]
+    [InlineData(false, "not a member of local group 'Adapter Admins' (S-1-5-32-544)", "not a member of local group 'Adapter Admins' (S-1-5-32-544)")]
+    [InlineData(false, "", null)]
+    [InlineData(true, "not a member of local group 'Adapter Admins' (S-1-5-32-544)", null)]
+    public async Task HandleAsync_HttpContextResource_RecordsDenialReasonOnlyWhenDenied(
+        bool isMember,
+        string evaluatorReason,
+        string expectedReason)
+    {
+        var membershipEvaluator = new Mock<IGroupMembershipEvaluator>();
+        membershipEvaluator
+            .Setup(evaluator => evaluator.IsMember(It.IsAny<ClaimsPrincipal>()))
+            .Returns(isMember);
+        membershipEvaluator
+            .Setup(evaluator => evaluator.DenialReason)
+            .Returns(evaluatorReason);
+        var handler = new AccessAdapterAuthorizationHandler(
+            new[] { membershipEvaluator.Object }, _loggerMock.Object);
+        var httpContext = new DefaultHttpContext();
+        var auditFeature = new RequestAuditFeature();
+        httpContext.Features.Set<IRequestAuditFeature>(auditFeature);
+        var context = new AuthorizationHandlerContext(
+            new[] { new AccessAdapterRequirement() },
+            CreateAuthenticatedPrincipal("Kerberos"),
+            httpContext);
+
+        await handler.HandleAsync(context);
+
+        Assert.Equal(isMember, context.HasSucceeded);
+        Assert.Equal(expectedReason, auditFeature.Reason);
     }
 
     public static IEnumerable<object[]> AuthorizationContexts()

@@ -20,8 +20,13 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Runtime.Versioning;
 using System.Security.Claims;
+using System.Security.Principal;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authentication.Negotiate;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -33,7 +38,9 @@ using AdapterFramework.Data.Framework.Abstractions.Administration;
 using AdapterFramework.Data.Framework.Abstractions.Configuration;
 using AdapterFramework.Data.Framework.Abstractions.Constants;
 using AdapterFramework.Data.Framework.Host.Administration;
+using AdapterFramework.Data.Framework.Host.Authentication;
 using AdapterFramework.Data.Framework.Host.SystemMiddleware;
+using AdapterFramework.Data.Framework.Host.Tests.Helpers;
 using AdapterFramework.Data.Framework.Logger;
 using AdapterFramework.Data.Framework.Registry;
 using Xunit;
@@ -42,6 +49,8 @@ namespace AdapterFramework.Data.Framework.Host.Tests.SystemMiddleware;
 
 public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixture>
 {
+    private const string AuditRecordMarker = "RequestAudit Subject=";
+    private const string NegotiateDenialReason = "not a member of local group 'Adapter Admins' (S-1-5-32-544)";
     private readonly RequestAuditTestFixture _fixture;
 
     public RequestAuditMiddleware_Tests(RequestAuditTestFixture fixture)
@@ -70,14 +79,11 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
         Assert.DoesNotContain(" Operation=", record, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task InvokeAsync_PostToComponentRoute_WritesSanitizedSystemAuditRecord(bool useEndpointRouting)
+    [Fact]
+    public async Task InvokeAsync_PostToComponentRoute_WritesSanitizedSystemAuditRecord()
     {
-        var host = useEndpointRouting ? _fixture.EndpointRoutingHost : _fixture.DebugHost;
         var record = await SendAndGetAuditRecordAsync(
-            host,
+            _fixture.DebugHost,
             HttpMethod.Post,
             "/api/v1/Administration/adapter%0D%0A01/test?data=query-canary",
             HttpStatusCode.NoContent);
@@ -90,22 +96,16 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
     }
 
     [Theory]
-    [InlineData(false, "/api/v1/Configuration/adapter01/Log%0D%0Aging/id-canary", " Facet=Logging")]
-    [InlineData(true, "/api/v1/Configuration/adapter01/Log%0D%0Aging/id-canary", " Facet=Logging")]
-    [InlineData(false, "/api/v1/Management/Secrets/id-canary", " Facet=Secrets")]
-    [InlineData(true, "/api/v1/Management/Secrets/id-canary", " Facet=Secrets")]
-    [InlineData(false, "/api/v1/Administration/adapter01/re%0D%0Aset", " Function=reset")]
-    [InlineData(true, "/api/v1/Administration/adapter01/re%0D%0Aset", " Function=reset")]
-    [InlineData(false, "/api/v1/Configuration/adapter01/dataSelection/se%0D%0Alect", " Operation=select")]
-    [InlineData(true, "/api/v1/Configuration/adapter01/dataSelection/se%0D%0Alect", " Operation=select")]
+    [InlineData("/api/v1/Configuration/adapter01/Log%0D%0Aging/id-canary", " Facet=Logging")]
+    [InlineData("/api/v1/Management/Secrets/id-canary", " Facet=Secrets")]
+    [InlineData("/api/v1/Administration/adapter01/re%0D%0Aset", " Function=reset")]
+    [InlineData("/api/v1/Configuration/adapter01/dataSelection/se%0D%0Alect", " Operation=select")]
     public async Task InvokeAsync_DeniedRoute_RecordsAllowedSanitizedRouteValues(
-        bool useEndpointRouting,
         string path,
         string expectedField)
     {
         await using var host = await RequestAuditTestHost.StartAsync(
             LogLevel.Debug,
-            useEndpointRouting,
             denyAuditRoute: true);
 
         var method = path.Contains("/Administration/", StringComparison.Ordinal) ||
@@ -125,7 +125,6 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
     {
         await using var host = await RequestAuditTestHost.StartAsync(
             LogLevel.Debug,
-            useEndpointRouting: false,
             useFileLogger: true,
             denyAuditRoute: true);
         var traceId = await host.SendAsync(
@@ -144,7 +143,7 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
     [Fact]
     public async Task InvokeAsync_PostToComponentRoute_WritesSystemLogWithoutCallerCanaries()
     {
-        await using var host = await RequestAuditTestHost.StartAsync(LogLevel.Debug, useEndpointRouting: false, useFileLogger: true);
+        await using var host = await RequestAuditTestHost.StartAsync(LogLevel.Debug, useFileLogger: true);
         var traceId = await host.SendAsync(
             HttpMethod.Post,
             "/api/v1/Administration/adapter%0D%0A01/test?data=query-canary",
@@ -179,11 +178,10 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
     }
 
     [Fact]
-    public async Task InvokeAsync_ForbiddenComponentRoute_CapturesLegacyRouteBeforeAuthorization()
+    public async Task InvokeAsync_ForbiddenComponentRoute_CapturesRouteBeforeAuthorization()
     {
         await using var host = await RequestAuditTestHost.StartAsync(
             LogLevel.Debug,
-            useEndpointRouting: false,
             denyAuditRoute: true);
 
         var record = await SendAndGetAuditRecordAsync(
@@ -328,7 +326,7 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
     public async Task InvokeAsync_NoResolver_RecordsAnonymousOrUnknownSubject(string path, string expectedSubject)
     {
         await using var host = await RequestAuditTestHost.StartAsync(
-            LogLevel.Debug, useEndpointRouting: false, registerSubjectResolver: false);
+            LogLevel.Debug, registerSubjectResolver: false);
 
         var record = await SendAndGetAuditRecordAsync(host, HttpMethod.Put, path, HttpStatusCode.NoContent);
 
@@ -356,6 +354,46 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
         Assert.DoesNotContain(messages, message => message.Contains("resolver-exception-canary", StringComparison.Ordinal));
     }
 
+    [WindowsFact]
+    [SupportedOSPlatform("windows")]
+    public async Task InvokeAsync_NegotiateChallengeWithoutCredentials_WritesNoAuditRecord()
+    {
+        var lines = await SendNegotiateAsync(isMember: true, useDefaultCredentials: false, HttpStatusCode.Unauthorized);
+
+        Assert.DoesNotContain(lines, line => line.Contains(AuditRecordMarker, StringComparison.Ordinal));
+    }
+
+    [WindowsTheory]
+    [SupportedOSPlatform("windows")]
+    [InlineData(true, HttpStatusCode.NoContent, "[Information]", "Outcome=\"Succeeded\"")]
+    [InlineData(false, HttpStatusCode.Forbidden, "[Warning]", "Outcome=\"Denied\"")]
+    public async Task InvokeAsync_NegotiateHandshakeWithWindowsCredentials_WritesOneRecordWithWindowsSubject(
+        bool isMember,
+        HttpStatusCode expectedStatus,
+        string expectedLevel,
+        string expectedOutcome)
+    {
+        var lines = await SendNegotiateAsync(isMember, useDefaultCredentials: true, expectedStatus);
+
+        var record = Assert.Single(lines, line => line.Contains(AuditRecordMarker, StringComparison.Ordinal));
+        using var identity = WindowsIdentity.GetCurrent();
+        Assert.Contains(expectedLevel, record, StringComparison.Ordinal);
+        Assert.Contains(expectedOutcome, record, StringComparison.Ordinal);
+        Assert.Matches(
+            $"Subject=\"{Regex.Escape(identity.Name).Replace(@"\\", @"\\{1,2}", StringComparison.Ordinal)}\"",
+            record);
+        Assert.Contains($"SubjectSid=\"{identity.User!.Value}\"", record, StringComparison.Ordinal);
+        Assert.Matches("Mechanism=\"(Kerberos|NTLM)\"", record);
+        Assert.Contains("config/{componentId}\" ComponentId=\"adapter01\"", record, StringComparison.Ordinal);
+        Assert.DoesNotContain(lines, line => line.Contains("[Warning] Request audit subject resolver", StringComparison.Ordinal));
+        if (!isMember)
+        {
+            Assert.Contains(NegotiateDenialReason, record, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain(lines, line => line.Contains("Negotiate ", StringComparison.Ordinal));
+    }
+
     private static async Task<string> SendAndGetAuditRecordAsync(
         RequestAuditTestHost host,
         HttpMethod method,
@@ -365,21 +403,95 @@ public class RequestAuditMiddleware_Tests : IClassFixture<RequestAuditTestFixtur
         var traceId = await host.SendAsync(method, path, expectedStatus);
         return await host.GetAuditRecordAsync(traceId);
     }
+
+    /// <summary>
+    /// Sends one PUT through the real Negotiate handler over loopback and returns the System log lines.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private static async Task<string[]> SendNegotiateAsync(bool isMember, bool useDefaultCredentials, HttpStatusCode expectedStatus)
+    {
+        var logDirectory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var logger = new DataFrameworkLogger(
+                EdgeSystemConstants.SystemLogSourceName,
+                new LoggerConfiguration { LogLevel = LogLevel.Debug },
+                logDirectory.FullName + Path.DirectorySeparatorChar);
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
+            builder.Services.AddSingleton<ILogger>(logger);
+            builder.Services.AddSingleton<IRequestAuditLogger>(logger);
+            builder.Services.AddSingleton<IRequestAuditSubjectResolver, WindowsRequestAuditSubjectResolver>();
+            builder.Services.AddSingleton<IGroupMembershipEvaluator>(new StubGroupMembershipEvaluator(isMember));
+            builder.Services.AddSingleton<IAuthorizationHandler, AccessAdapterAuthorizationHandler>();
+            builder.Services
+                .AddAuthentication(NegotiateDefaults.AuthenticationScheme)
+                .AddNegotiate(options =>
+                {
+                    options.PersistKerberosCredentials = false;
+                    options.PersistNtlmCredentials = false;
+                    options.Events.OnAuthenticationFailed = context =>
+                        WindowsRequestAuditSubjectResolver.RecordAuthenticationFailure(context.HttpContext);
+                });
+            builder.Services.AddAuthorization(options => options.FallbackPolicy = Startup.CreateAccessAdapterPolicy());
+
+            await using var app = builder.Build();
+            app.UseRequestAuditMiddleware();
+            app.UseRouting();
+            app.UseAuthentication();
+            app.UseAuthorization();
+            app.MapPut("/config/{componentId}", () => Results.NoContent());
+            await app.StartAsync();
+
+            using (var handler = new SocketsHttpHandler { UseProxy = false })
+            {
+                if (useDefaultCredentials)
+                {
+                    handler.Credentials = CredentialCache.DefaultCredentials;
+                }
+
+                using var client = new HttpClient(handler) { BaseAddress = new Uri(app.Urls.Single()) };
+                using var response = await client.PutAsync(new Uri("/config/adapter01", UriKind.Relative), content: null);
+                Assert.Equal(expectedStatus, response.StatusCode);
+            }
+
+            await app.StopAsync();
+            logger.Dispose();
+            var files = logDirectory.GetFiles("System-*.txt");
+            var contents = await Task.WhenAll(files.Select(file => File.ReadAllLinesAsync(file.FullName)));
+            return contents.SelectMany(lines => lines).ToArray();
+        }
+        finally
+        {
+            logDirectory.Delete(recursive: true);
+        }
+    }
+
+    private sealed class StubGroupMembershipEvaluator : IGroupMembershipEvaluator
+    {
+        private readonly bool _isMember;
+
+        public StubGroupMembershipEvaluator(bool isMember)
+        {
+            _isMember = isMember;
+        }
+
+        public string DenialReason => NegotiateDenialReason;
+
+        public bool IsMember(ClaimsPrincipal principal) => _isMember;
+    }
 }
 
 public sealed class RequestAuditTestFixture : IAsyncLifetime
 {
     internal RequestAuditTestHost DebugHost { get; private set; }
 
-    internal RequestAuditTestHost EndpointRoutingHost { get; private set; }
-
     internal RequestAuditTestHost WarningHost { get; private set; }
 
     public async Task InitializeAsync()
     {
-        DebugHost = await RequestAuditTestHost.StartAsync(LogLevel.Debug, useEndpointRouting: false);
-        EndpointRoutingHost = await RequestAuditTestHost.StartAsync(LogLevel.Debug, useEndpointRouting: true);
-        WarningHost = await RequestAuditTestHost.StartAsync(LogLevel.Warning, useEndpointRouting: false);
+        DebugHost = await RequestAuditTestHost.StartAsync(LogLevel.Debug);
+        WarningHost = await RequestAuditTestHost.StartAsync(LogLevel.Warning);
     }
 
     public async Task DisposeAsync()
@@ -387,11 +499,6 @@ public sealed class RequestAuditTestFixture : IAsyncLifetime
         if (DebugHost != null)
         {
             await DebugHost.DisposeAsync();
-        }
-
-        if (EndpointRoutingHost != null)
-        {
-            await EndpointRoutingHost.DisposeAsync();
         }
 
         if (WarningHost != null)
@@ -430,7 +537,6 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
 
     public static async Task<RequestAuditTestHost> StartAsync(
         LogLevel minimumLevel,
-        bool useEndpointRouting,
         bool useFileLogger = false,
         bool denyAuditRoute = false,
         bool registerSubjectResolver = true)
@@ -461,12 +567,6 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
             builder.Services.AddSingleton<IRuntimeAdministrationRegistry>(registry);
             builder.Services.AddMvc(options =>
             {
-                options.EnableEndpointRouting = useEndpointRouting;
-                if (!useEndpointRouting)
-                {
-                    options.Filters.Add(new RequestAuditMiddleware.RouteCaptureFilter());
-                }
-
                 if (denyAuditRoute)
                 {
                     options.Filters.Add(new DenyAuditRouteAuthorizationFilter());
@@ -480,10 +580,7 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
                 await next();
             });
             app.UseRequestAuditMiddleware();
-            if (useEndpointRouting)
-            {
-                app.UseRouting();
-            }
+            app.UseRouting();
 
             app.Use(async (context, next) =>
             {
@@ -519,14 +616,7 @@ internal sealed class RequestAuditTestHost : IAsyncDisposable
                 }
             });
 
-            if (useEndpointRouting)
-            {
-                app.MapControllers();
-            }
-            else
-            {
-                app.UseMvc();
-            }
+            app.MapControllers();
 
             await app.StartAsync();
             var handler = new SocketsHttpHandler { UseProxy = false };

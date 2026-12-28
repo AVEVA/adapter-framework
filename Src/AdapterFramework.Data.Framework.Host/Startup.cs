@@ -203,6 +203,7 @@ public class Startup
                 services.AddSingleton<IValidateOptions<AccessAdapterAuthorizationOptions>,
                     KerberosOptionsStartupValidator>();
                 services.AddSingleton<IGroupMembershipEvaluator, WindowsGroupMembershipEvaluator>();
+                services.AddSingleton<IRequestAuditSubjectResolver, WindowsRequestAuditSubjectResolver>();
                 services.AddSingleton<
                     IAuthorizationHandler,
                     AccessAdapterAuthorizationHandler>();
@@ -226,6 +227,8 @@ public class Startup
                         {
                             return Task.CompletedTask;
                         };
+                        options.Events.OnAuthenticationFailed = context =>
+                            WindowsRequestAuditSubjectResolver.RecordAuthenticationFailure(context.HttpContext);
                     });
 
                 services.AddAuthorization(options =>
@@ -263,7 +266,6 @@ public class Startup
             options.JsonSerializerOptions.Converters.Add(new StringToTimeSpanConverter());
             options.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
         });
-        mvcBuilder.AddMvcOptions(options => options.Filters.Add(new RequestAuditMiddleware.RouteCaptureFilter()));
 
         var componentRegistrationDependencies = new Dictionary<Type, object>()
         {

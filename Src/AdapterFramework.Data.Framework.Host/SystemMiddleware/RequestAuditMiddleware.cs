@@ -19,7 +19,6 @@ using System.Diagnostics;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 using AdapterFramework.Data.Framework.Logger;
@@ -37,12 +36,6 @@ namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
 internal sealed partial class RequestAuditMiddleware
 {
     private const string ComponentIdRouteKey = "componentId";
-    private static readonly (string Key, string Template)[] AdditionalRouteFields =
-    [
-        ("facet", " Facet={Facet}"),
-        ("function", " Function={Function}"),
-        ("operation", " Operation={Operation}"),
-    ];
     private const string AnonymousSubject = "anonymous";
     private const string UnknownSubject = "unknown";
     private readonly RequestDelegate _next;
@@ -67,22 +60,22 @@ internal sealed partial class RequestAuditMiddleware
     /// </summary>
     /// <param name="context">The HTTP request context.</param>
     /// <returns>The task for the remainder of the pipeline.</returns>
-    public Task InvokeAsync(HttpContext context)
+    public async Task InvokeAsync(HttpContext context)
     {
         var method = context.Request.Method;
         if (!HttpMethods.IsPost(method) && !HttpMethods.IsPut(method) &&
             !HttpMethods.IsPatch(method) && !HttpMethods.IsDelete(method))
         {
-            return _next(context);
+            await _next(context);
+            return;
         }
 
         var started = Stopwatch.GetTimestamp();
         var remoteIp = context.Connection.RemoteIpAddress?.ToString();
         var traceId = context.TraceIdentifier.ReplaceLineEndings(string.Empty);
-        var mvcRoute = new MvcRoute();
-        context.Features.Set(mvcRoute);
         var auditFeature = new RequestAuditFeature();
         context.Features.Set<IRequestAuditFeature>(auditFeature);
+        RequestAuditSubject? capturedSubject = null;
         context.Response.OnCompleted(() =>
         {
             var status = context.Response.StatusCode;
@@ -104,11 +97,11 @@ internal sealed partial class RequestAuditMiddleware
                 return Task.CompletedTask;
             }
 
-            var subject = ResolveSubject(context.User, traceId);
+            var subject = capturedSubject ?? ResolveSubject(context.User, traceId);
 
             var endpoint = context.GetEndpoint() as RouteEndpoint;
-            var routeTemplate = (endpoint?.RoutePattern.RawText ?? mvcRoute.Template)?.ReplaceLineEndings(string.Empty);
-            var routeValues = endpoint == null ? mvcRoute.Values : context.Request.RouteValues;
+            var routeTemplate = endpoint?.RoutePattern.RawText?.ReplaceLineEndings(string.Empty);
+            var routeValues = context.Request.RouteValues;
             var componentId = routeValues[ComponentIdRouteKey] as string;
             componentId = componentId?.ReplaceLineEndings(string.Empty);
             var durationMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -135,7 +128,21 @@ internal sealed partial class RequestAuditMiddleware
             return Task.CompletedTask;
         });
 
-        return _next(context);
+        try
+        {
+            await _next(context);
+        }
+        finally
+        {
+            // Authentication handlers such as Negotiate dispose the caller identity when the response completes,
+            // so resolve it while the pipeline still owns it.
+            capturedSubject = ResolveSubject(context.User, traceId);
+            if (context.Response.StatusCode == StatusCodes.Status401Unauthorized &&
+                _subjectResolver?.IsIntermediateChallenge(context) == true)
+            {
+                auditFeature.IsIntermediateChallenge = true;
+            }
+        }
     }
 
     private RequestAuditSubject ResolveSubject(ClaimsPrincipal principal, string traceId)
@@ -169,36 +176,4 @@ internal sealed partial class RequestAuditMiddleware
     [LoggerMessage(EventName = "RequestAuditSubjectResolverFailure", Level = LogLevel.Warning,
         Message = "Request audit subject resolver {ResolverType} failed with {FailureType} for trace {TraceId}; recording unknown subject.")]
     private static partial void LogSubjectResolverFailure(ILogger logger, string resolverType, string failureType, string traceId);
-
-    // Legacy MVC does not expose a RouteEndpoint. Capture only the matched template and allowed route values.
-    internal sealed class RouteCaptureFilter : IAuthorizationFilter, IOrderedFilter
-    {
-        /// <inheritdoc />
-        public int Order => int.MinValue;
-
-        /// <inheritdoc />
-        public void OnAuthorization(AuthorizationFilterContext context)
-        {
-            var route = context.HttpContext.Features.Get<MvcRoute>();
-            if (route != null)
-            {
-                route.Template = context.ActionDescriptor.AttributeRouteInfo?.Template;
-                route.Values[ComponentIdRouteKey] = context.RouteData.Values[ComponentIdRouteKey];
-                foreach (var (key, _) in AdditionalRouteFields)
-                {
-                    if (context.RouteData.Values.TryGetValue(key, out var value))
-                    {
-                        route.Values[key] = value;
-                    }
-                }
-            }
-        }
-    }
-
-    private sealed class MvcRoute
-    {
-        public string? Template { get; set; }
-
-        public RouteValueDictionary Values { get; } = new();
-    }
 }
