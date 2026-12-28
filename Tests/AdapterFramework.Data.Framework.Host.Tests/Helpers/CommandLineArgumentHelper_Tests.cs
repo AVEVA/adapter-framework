@@ -70,7 +70,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             argumentList.Add($"{AppDataDirectoryKeyword}{dataDirectoryArgument}");
             argumentList.Add($"{PortKeyword}{portArgument}");
             argumentList.Add($"{DeviceNameKeyword}{machineNameArgument}");
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _, out var _);
             Assert.NotEmpty(error);
             Assert.Null(config);
         }
@@ -167,7 +167,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(validationModeArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error, out var _, out var _);
+            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error, out var _, out var _, out var _);
             Assert.NotEmpty(error);
             Assert.Null(config);
         }
@@ -226,7 +226,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(hstsPreloadArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _);    
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _, out var _);    
             Assert.NotEmpty(error);
             Assert.Null(config);
         }
@@ -290,6 +290,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             var configuration = CommandLineArgumentHelper.CreateConfiguration(
                 args,
                 out var errorMessage,
+                out var warningMessage,
                 out var resolvedApplicationDataDir,
                 out var commandLineOverridesSelectionMode);
 
@@ -310,6 +311,46 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             if (Directory.Exists(dataDirectory))
             {
                 Directory.Delete(dataDirectory, recursive: true);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("--httpscertstorelocation:CurrentUser", "--httpscertstorename:My")]
+    [InlineData("--httpscertstorelocation:currentUser", null)]
+    [InlineData(null, "--httpscertstorename:my")]
+    public void CreateConfiguration_StoreLocationOrStoreNameWithoutThumbprint_Warning(string storeLocation, string storeName)
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var portFromFile = "4567";
+            var dataDirectoryFromFile = "Adapters/Platform";
+            var appSettingsFileContent = CreateAppSettingsContent(portFromFile, dataDirectoryFromFile);
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var argumentList = new List<string>();
+            if (storeLocation != null)
+            {
+                argumentList.Add(storeLocation);
+            }
+
+            if (storeName != null)
+            {
+                argumentList.Add(storeName);
+            }
+
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var warning, out var _, out var _);
+            Assert.Null(error);
+            Assert.NotNull(warning);
+            Assert.NotNull(config);
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
             }
         }
     }
@@ -347,7 +388,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add($"{DeviceNameKeyword.ToUpperInvariant()}{machineNameArgument}");
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _, out var _);
             Assert.Null(error);
             Assert.NotNull(config);
 
@@ -446,7 +487,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(validationModeArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _, out var _);
             Assert.Null(error);
             Assert.NotNull(config);
 
@@ -533,7 +574,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(hstsPreloadArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _, out var _);
             Assert.Null(error);
             Assert.NotNull(config);
 
@@ -617,7 +658,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 args.Add(validationModeArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. args], out var error, out _, out _);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. args], out var error, out _, out _, out _);
             using var configLifetime = config as IDisposable;
             Assert.Null(error);
             Assert.NotNull(config);

@@ -16,17 +16,17 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Security.Cryptography.X509Certificates;
+using System.Linq;
 using Microsoft.Extensions.Configuration;
 using AdapterFramework.Data.Framework.Host.Configuration;
-using System.Linq;
 
 namespace AdapterFramework.Data.Framework.Host.Helpers;
 
 internal class CommandLineArgumentHelper
 {
-    internal static IConfiguration CreateConfiguration(string[] arguments, out string errorMessage, out string applicationDataDir, out bool commandLineOverridesSelectionMode)
+    internal static IConfiguration CreateConfiguration(string[] arguments, out string errorMessage, out string warningMessage, out string applicationDataDir, out bool commandLineOverridesSelectionMode)
     {
+        warningMessage = null;
         applicationDataDir = null;
         commandLineOverridesSelectionMode = false;
         var configurationBuilder = new ConfigurationBuilder();
@@ -46,7 +46,7 @@ internal class CommandLineArgumentHelper
         }
 
         var configurationValueOverride = new Dictionary<string, string>();
-        string applicationDataDirArgument = arguments.FirstOrDefault(arg => arg.StartsWith(ConfigurationConstants.ApplicationDataDirectoryParameter, StringComparison.InvariantCultureIgnoreCase));
+        string applicationDataDirArgument = arguments.LastOrDefault(arg => arg.StartsWith(ConfigurationConstants.ApplicationDataDirectoryParameter, StringComparison.InvariantCultureIgnoreCase));
 
         if (applicationDataDirArgument != null)
         {
@@ -59,7 +59,7 @@ internal class CommandLineArgumentHelper
             applicationDataDir = applicationDataDirectory;
         }
 
-        if (!StartupArgumentsParser.Parse(arguments, configurationValueOverride, out errorMessage, out commandLineOverridesSelectionMode))
+        if (!StartupArgumentsParser.Parse(arguments, configurationValueOverride, out errorMessage, out warningMessage, out commandLineOverridesSelectionMode))
         {
             return null;
         }
@@ -75,7 +75,7 @@ internal class CommandLineArgumentHelper
 
         foreach (var argument in arguments)
         {
-            if (argument.Contains(ConfigurationConstants.InstanceParameter, StringComparison.InvariantCultureIgnoreCase))
+            if (argument.StartsWith(ConfigurationConstants.InstanceParameter, StringComparison.InvariantCultureIgnoreCase))
             {
                 var instanceId = argument[ConfigurationConstants.InstanceParameter.Length..].TrimEnd();
                 if (!instanceId.Equals(ConfigurationConstants.DefaultInstanceId, StringComparison.InvariantCultureIgnoreCase))

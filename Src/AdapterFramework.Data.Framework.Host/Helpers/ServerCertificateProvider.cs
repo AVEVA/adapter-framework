@@ -262,6 +262,12 @@ internal static class ServerCertificateProvider
             {
                 sb.Append(char.ToUpperInvariant(c));
             }
+            else if (!(char.IsWhiteSpace(c) 
+                || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format))
+            {
+                errorMessage = $"The thumbprint contains invalid character '{c}'.";
+                return false;
+            }
         }
 
         normalizedThumbprint = sb.ToString();

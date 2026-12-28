@@ -84,7 +84,7 @@ public static class SystemHost
         BetaTimeoutDate = betaTimeoutDate;
         OmfVersion = omfVersion;
 
-        _configuration = CommandLineArgumentHelper.CreateConfiguration(args, out var configErrorMessage, out string applicationDataDir, out _commandLineOverridesSelectionMode);
+        _configuration = CommandLineArgumentHelper.CreateConfiguration(args, out var configErrorMessage, out var configWarningMessage, out string applicationDataDir, out _commandLineOverridesSelectionMode);
         if (string.IsNullOrWhiteSpace(applicationDataDir))
         {
             Console.WriteLine($"ApplicationDataDirectory is not configured. {configErrorMessage}");
@@ -101,6 +101,10 @@ public static class SystemHost
         {
             _systemLogger.LogCritical(configErrorMessage);
             throw new HostInitializationException(configErrorMessage);
+        }
+        else if (configWarningMessage != null)
+        {
+            _systemLogger.LogWarning(configWarningMessage);
         }
 
         MachineName = _configuration.GetValue<string>(ConfigurationConstants.DeviceNameKey) ?? SystemInformationResolver.GetMachineName();

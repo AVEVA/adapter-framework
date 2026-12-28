@@ -9,11 +9,19 @@ namespace AdapterFramework.Data.Framework.Host.Configuration;
 
 internal class StartupArgumentsParser
 {
-    public static bool Parse(string[] arguments, Dictionary<string, string> configurationValueOverride, out string errorMessage, out bool commandLineOverridesSelectionMode)
+    public static bool Parse(string[] arguments, Dictionary<string, string> configurationValueOverride, out string errorMessage, out string warningMessage, out bool commandLineOverridesSelectionMode)
     {
-        errorMessage = null;        
+        errorMessage = null;
+        warningMessage = null;
         commandLineOverridesSelectionMode = false;
         bool certPathsSet = false;
+
+        if (!arguments.Any(arg => arg.StartsWith(ConfigurationConstants.ServerCertificateThumbprintParameter, StringComparison.InvariantCultureIgnoreCase))
+             && (arguments.Any(arg => arg.StartsWith(ConfigurationConstants.ServerCertificateStoreLocationParameter, StringComparison.InvariantCultureIgnoreCase))
+                || arguments.Any(arg => arg.StartsWith(ConfigurationConstants.ServerCertificateStoreNameParameter, StringComparison.InvariantCultureIgnoreCase))))
+        {
+            warningMessage = $"There is no {ConfigurationConstants.ServerCertificateThumbprintParameter.TrimEnd(':')} argument provided. Arguments {ConfigurationConstants.ServerCertificateStoreLocationParameter.TrimEnd(':')}, {ConfigurationConstants.ServerCertificateStoreNameParameter.TrimEnd(':')} will be ignored.";
+        }
 
         foreach (var argument in arguments)
         {
@@ -54,8 +62,8 @@ internal class StartupArgumentsParser
                     return false;
                 }
 
-                if (arguments.Any(arg => arg.Contains(ConfigurationConstants.ServerCertificatePathParameter, StringComparison.InvariantCultureIgnoreCase))
-                    || arguments.Any(arg => arg.Contains(ConfigurationConstants.ServerCertificateKeyPathParameter, StringComparison.InvariantCultureIgnoreCase)))
+                if (arguments.Any(arg => arg.StartsWith(ConfigurationConstants.ServerCertificatePathParameter, StringComparison.InvariantCultureIgnoreCase))
+                    || arguments.Any(arg => arg.StartsWith(ConfigurationConstants.ServerCertificateKeyPathParameter, StringComparison.InvariantCultureIgnoreCase)))
                 {
 
                     errorMessage = $"Invalid startup arguments. The thumbprint cannot be specified when the certificate path or key path is specified.";
@@ -89,8 +97,8 @@ internal class StartupArgumentsParser
                 || argument.StartsWith(ConfigurationConstants.ServerCertificateKeyPathParameter, StringComparison.InvariantCultureIgnoreCase))
                 && !certPathsSet)
             {
-                var pathArgument = arguments.FirstOrDefault(arg => arg.Contains(ConfigurationConstants.ServerCertificatePathParameter, StringComparison.InvariantCultureIgnoreCase));
-                var keyPathArgument = arguments.FirstOrDefault(arg => arg.Contains(ConfigurationConstants.ServerCertificateKeyPathParameter, StringComparison.InvariantCultureIgnoreCase));
+                var pathArgument = arguments.LastOrDefault(arg => arg.StartsWith(ConfigurationConstants.ServerCertificatePathParameter, StringComparison.InvariantCultureIgnoreCase));
+                var keyPathArgument = arguments.LastOrDefault(arg => arg.StartsWith(ConfigurationConstants.ServerCertificateKeyPathParameter, StringComparison.InvariantCultureIgnoreCase));
 
                 if (pathArgument == null || keyPathArgument == null)
                 {
@@ -183,7 +191,7 @@ internal class StartupArgumentsParser
     private static bool ValidateCertificateStoreLocation(string[] arguments, Dictionary<string, string> configurationValueOverride, out string errorMessage)
     {
         errorMessage = null;
-        var storeLocationArgument = arguments.FirstOrDefault(arg => arg.Contains(ConfigurationConstants.ServerCertificateStoreLocationParameter, StringComparison.InvariantCultureIgnoreCase));
+        var storeLocationArgument = arguments.LastOrDefault(arg => arg.StartsWith(ConfigurationConstants.ServerCertificateStoreLocationParameter, StringComparison.InvariantCultureIgnoreCase));
 
         if (storeLocationArgument == null)
         {
@@ -208,7 +216,7 @@ internal class StartupArgumentsParser
     private static bool ValidateCertificateStoreName(string[] arguments, Dictionary<string, string> configurationValueOverride, out string errorMessage)
     {
         errorMessage = null;
-        var storeNameArgument = arguments.FirstOrDefault(arg => arg.Contains(ConfigurationConstants.ServerCertificateStoreNameParameter, StringComparison.InvariantCultureIgnoreCase));
+        var storeNameArgument = arguments.LastOrDefault(arg => arg.StartsWith(ConfigurationConstants.ServerCertificateStoreNameParameter, StringComparison.InvariantCultureIgnoreCase));
 
         if (storeNameArgument == null)
         {
@@ -233,7 +241,7 @@ internal class StartupArgumentsParser
     private static bool ValidateBooleanArgument(string[] arguments, string argumentParameter, string argumentKey, Dictionary<string, string> configurationValueOverride, out string errorMessage)
     {
         errorMessage = null;
-        var argument = arguments.FirstOrDefault(arg => arg.Contains(argumentParameter, StringComparison.InvariantCultureIgnoreCase));
+        var argument = arguments.LastOrDefault(arg => arg.StartsWith(argumentParameter, StringComparison.InvariantCultureIgnoreCase));
 
         if (argument != null)
         {

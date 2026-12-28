@@ -653,7 +653,7 @@ internal sealed class HttpsServerCertificateRuntimeState : IDisposable
             return false;
         }
 
-        if (_commandLineOverridesSelectionMode)
+        if (_commandLineOverridesSelectionMode && activeGeneration.ValidationMode == newSnapshotValidationMode)
         {
             return false;
         }

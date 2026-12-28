@@ -727,6 +727,7 @@ public class HttpsServerCertificateRuntimeState_Tests
             var configuration = CommandLineArgumentHelper.CreateConfiguration(
                 args,
                 out var configError,
+                out var configWarning,
                 out _,
                 out var commandLineOverridesSelectionMode);
 
@@ -817,6 +818,7 @@ public class HttpsServerCertificateRuntimeState_Tests
             var configuration = CommandLineArgumentHelper.CreateConfiguration(
                 [.. args],
                 out var configError,
+                out var configWarning,
                 out _,
                 out var commandLineOverridesSelectionMode);
 
@@ -854,6 +856,100 @@ public class HttpsServerCertificateRuntimeState_Tests
             
             await Task.Delay(TimeSpan.FromSeconds(7));
             Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
+        }
+        finally
+        {
+            store.Remove(storedCertificate);
+            if (File.Exists(appSettingsPath))
+            {
+                File.Delete(appSettingsPath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Start_WhenCommandLineSelectsStoreAndJsonValidationModeChanges_ShouldRefresh()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        using var certificate = CreateSelfSignedCertificate(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(10));
+        using var storedCertificate = X509CertificateLoader.LoadPkcs12(
+            certificate.Export(X509ContentType.Pfx),
+            password: null,
+            X509KeyStorageFlags.Exportable | X509KeyStorageFlags.PersistKeySet);
+        using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadWrite);
+        store.Add(storedCertificate);
+
+        var instanceId = Guid.NewGuid().ToString("N");
+        var appSettingsPath = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instanceId}.json");
+        var appSettingsJson = CreateAppSettingsContent(
+            selectionMode: "Path",
+            path: "/temp/cert.pem",
+            keyPath: "/temp/key.pem",
+            storeName: null,
+            storeLocation: null,
+            thumbprint: null
+        );
+
+        try
+        {
+            File.WriteAllText(appSettingsPath, appSettingsJson);
+
+            var args = new List<string>
+            {
+                $"--instance:{instanceId}",
+                $"--httpscertthumbprint:{storedCertificate.Thumbprint}",
+                $"--httpscertstorelocation:{StoreLocation.CurrentUser.ToString()}"
+            };
+
+            var configuration = CommandLineArgumentHelper.CreateConfiguration(
+                [.. args],
+                out var configError,
+                out var configWarning,
+                out _,
+                out var commandLineOverridesSelectionMode);
+
+            Assert.Null(configError);
+            Assert.NotNull(configuration);
+            Assert.True(commandLineOverridesSelectionMode);
+            Assert.Equal(
+                nameof(CertificateSelectionMode.Store),
+                configuration[ConfigurationConstants.ServerCertificateSelectionModeKey],
+                ignoreCase: true);
+
+            var logger = new TestLogger();
+            using var runtimeState = new HttpsServerCertificateRuntimeState(
+                configuration,
+                HostNames,
+                logger,
+                utcNowProvider: () => now,
+                commandLineOverridesSelectionMode: commandLineOverridesSelectionMode);
+
+            runtimeState.Start();
+            Assert.Single(logger.Entries, e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal));
+
+            // Change the validation mode to Strict in appsettings.json.
+            var updatedJson = CreateAppSettingsContent(
+                selectionMode: "Path",
+                path: "/temp/cert.pem",
+                keyPath: "/temp/key.pem",
+                storeName: null,
+                storeLocation: null,
+                thumbprint: null,
+                validationMode: "Strict"
+            );
+
+            File.WriteAllText(appSettingsPath, updatedJson);
+
+            Assert.True(await WaitUntilAsync(() => logger.Entries.Count(
+                e => e.Message.Contains("Server certificate loaded successfully", StringComparison.Ordinal)) == 2,
+                TimeSpan.FromSeconds(10)),
+                "Expected the validation mode change to trigger a certificate refresh.");
         }
         finally
         {
@@ -905,6 +1001,7 @@ public class HttpsServerCertificateRuntimeState_Tests
             var configuration = CommandLineArgumentHelper.CreateConfiguration(
                 [$"--instance:{instanceId}"],
                 out var configError,
+                out var configWarning,
                 out _,
                 out var commandLineOverridesSelectionMode);
 
@@ -975,6 +1072,7 @@ public class HttpsServerCertificateRuntimeState_Tests
             var configuration = CommandLineArgumentHelper.CreateConfiguration(
                 [$"--instance:{instanceId}"],
                 out var configError,
+                out var configWarning,
                 out _,
                 out var commandLineOverridesSelectionMode);
 
