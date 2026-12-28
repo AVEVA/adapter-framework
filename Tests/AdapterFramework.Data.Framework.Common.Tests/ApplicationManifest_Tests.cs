@@ -13,7 +13,11 @@
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 using System;
+using System.IO;
+using System.Reflection;
+using System.Reflection.Emit;
 using AdapterFramework.Data.DataModel;
+using AdapterFramework.Data.Framework.Abstractions.Components;
 using Xunit;
 
 namespace AdapterFramework.Data.Framework.Common.Tests;
@@ -78,6 +82,26 @@ public class ApplicationManifest_Tests
     {
         var applicationManifest = new ApplicationManifest();
         Assert.False(applicationManifest.HasComponent(componentName));
+    }
+
+    [Fact]
+    public void ApplicationManifest_GetAdapterTypes_IncludesLegacyAdapter_Test()
+    {
+        const string LegacyDllName = "OSIsoft.Data.Adapter.LegacyTest";
+        var directory = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "LegacyAdapter")).FullName;
+
+        var assembly = new PersistedAssemblyBuilder(new AssemblyName(LegacyDllName), typeof(object).Assembly);
+        assembly.DefineDynamicModule(LegacyDllName)
+            .DefineType($"{LegacyDllName}.ILegacyAdapter", TypeAttributes.Interface | TypeAttributes.Abstract, null, [typeof(IEdgeAdapter)])
+            .CreateType();
+        assembly.Save(Path.Combine(directory, $"{LegacyDllName}.dll"));
+
+        // A legacy DLL that can't be loaded must not stop the scan.
+        File.WriteAllText(Path.Combine(directory, "OSIsoft.Data.Adapter.Unloadable.dll"), "Not a DLL");
+
+        ApplicationManifest.GetAvailableAdapterFrameworkComponentsAndFrameworkVersion(directory, out _);
+
+        Assert.Contains("LegacyTest", new ApplicationManifest().GetAdapterTypes());
     }
 
     [Fact]
