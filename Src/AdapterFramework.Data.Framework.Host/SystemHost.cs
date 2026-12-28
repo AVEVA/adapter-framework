@@ -71,6 +71,11 @@ public static class SystemHost
     public static OmfVersion OmfVersion { get; private set; }
 
     /// <summary>
+    /// Gets the HTTP Strict Transport Security settings from the <c>ApplicationSettings:Https:Hsts</c> section.
+    /// </summary>
+    public static HstsSettings HstsSettings { get; private set; } = new();
+
+    /// <summary>
     /// Gets the maximum number of awaitable scopes that can be active at once, from the <c>ApplicationSettings:MaxActiveAwaitableScopes</c> setting.
     /// </summary>
     public static int MaxActiveAwaitableScopes { get; private set; } = OmfAwaitableCoordinator.DefaultMaxActiveScopes;
@@ -155,6 +160,7 @@ public static class SystemHost
             bindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
             Port = EdgeSystemHelper.GetHttpsPort(_configuration);
             MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
+            HstsSettings = EdgeSystemHelper.GetHstsSettings(_configuration);
 
             hostNames = HostNameResolver.Resolve();
             if (hostNames.FQDN is null)
