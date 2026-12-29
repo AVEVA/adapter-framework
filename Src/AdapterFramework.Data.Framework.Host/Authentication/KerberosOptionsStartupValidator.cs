@@ -307,7 +307,7 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
     {
         if (_configuration?[configurationKey] == null)
         {
-            return $"{configurationKey} is required on Windows. Set it in appsettings.json or pass {argument}<value>.";
+            return $"{configurationKey} is required on Windows. Set it in appsettings file or pass {argument}<value>.";
         }
 
         var source = FindProvider(_configuration, configurationKey);

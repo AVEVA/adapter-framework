@@ -32,6 +32,17 @@ namespace AdapterFramework.Data.Framework.Host.Tests.Authentication;
 
 public class KerberosOptionsValidator_Tests
 {
+    private const string KerberosLocalGroupParameter = ConfigurationConstants.KerberosLocalGroupParameter;
+    private const string KerberosLocalGroupSidParameter = ConfigurationConstants.KerberosLocalGroupSidParameter;
+    private const string FileGroupName = "File Group";
+    private const string FileGroupSid = "S-1-1-0";
+    private const string FileGroupAppSettingsContent =
+        "{\"ApplicationSettings\":{\"Authorization\":{\"AccessAdapter\":{\"Kerberos\":{" +
+        "\"LocalGroup\":{\"Name\":\"" + FileGroupName + "\",\"Sid\":\"" + FileGroupSid + "\"}}}}}}";
+    private const string AppSettingsSource = ConfigurationConstants.DefaultAppSettingsFileName;
+    private static readonly string NameArgumentSource = $"startup argument {KerberosLocalGroupParameter.TrimEnd(':')}";
+    private static readonly string SidArgumentSource = $"startup argument {KerberosLocalGroupSidParameter.TrimEnd(':')}";
+
     [Fact]
     public void Validate_MissingLocalGroupName_Fails()
     {
@@ -126,41 +137,42 @@ public class KerberosOptionsValidator_Tests
     [SupportedOSPlatform("windows")]
     public void Validate_ArgumentOverrides_ValidatesEffectiveNameAndSid()
     {
-        var instance = Guid.NewGuid().ToString("N");
-        var path = WriteAppSettingsFile(
-            instance,
-            "{\"ApplicationSettings\":{\"Authorization\":{\"AccessAdapter\":{\"Kerberos\":{" +
-            "\"LocalGroup\":{\"Name\":\"File Group\",\"Sid\":\"S-1-1-0\"}}}}}}");
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
         try
         {
+            File.WriteAllText(appSettingsFilePath, FileGroupAppSettingsContent);
+            const string overrideName = "Override Group";
+            const string overrideSid = "S-1-5-32-544";
+
             var options = BindOptions(CreateConfiguration(
-                instance,
-                "--kerberoslocalgroup:Override Group",
-                "--kerberoslocalgroupsid:S-1-5-32-544"));
+                $"{KerberosLocalGroupParameter}{overrideName}",
+                $"{KerberosLocalGroupSidParameter}{overrideSid}"));
             var lookup = new Mock<Func<string, WindowsLocalGroupDetails>>();
-            lookup.Setup(x => x("Override Group"))
-                .Returns(new WindowsLocalGroupDetails(new SecurityIdentifier("S-1-5-32-544"), true));
+            lookup.Setup(x => x(overrideName))
+                .Returns(new WindowsLocalGroupDetails(new SecurityIdentifier(overrideSid), true));
             Assert.True(Validate(options, lookup.Object).Succeeded);
 
-            lookup.Setup(x => x("Override Group"))
-                .Returns(new WindowsLocalGroupDetails(new SecurityIdentifier("S-1-1-0"), true));
+            lookup.Setup(x => x(overrideName))
+                .Returns(new WindowsLocalGroupDetails(new SecurityIdentifier(FileGroupSid), true));
             Assert.Contains("does not match configured SID", Validate(options, lookup.Object).FailureMessage, StringComparison.OrdinalIgnoreCase);
 
             var invalidConfiguration = CreateConfiguration(
-                instance,
-                "--kerberoslocalgroup:Override Group",
-                "--kerberoslocalgroupsid:invalid");
+                $"{KerberosLocalGroupParameter}{overrideName}",
+                $"{KerberosLocalGroupSidParameter}invalid");
             Assert.Contains(
-                "SID from startup argument --kerberoslocalgroupsid is invalid",
+                $"SID from {SidArgumentSource} is invalid",
                 ValidateConfiguration(invalidConfiguration, lookup.Object),
                 StringComparison.OrdinalIgnoreCase);
 
-            var missingOptions = BindOptions(CreateConfiguration(instance, "--kerberoslocalgroup:Missing Group"));
+            var missingOptions = BindOptions(CreateConfiguration($"{KerberosLocalGroupParameter}Missing Group"));
             Assert.Contains("does not exist", Validate(missingOptions, lookup.Object).FailureMessage, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
-            DeleteAppSettingsFile(path);
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
         }
     }
 
@@ -168,61 +180,40 @@ public class KerberosOptionsValidator_Tests
     [SupportedOSPlatform("windows")]
     public void Validate_ChainedConfiguration_ReportsWinningSources()
     {
-        var instance = Guid.NewGuid().ToString("N");
-        var path = WriteAppSettingsFile(
-            instance,
-            "{\"ApplicationSettings\":{\"Authorization\":{\"AccessAdapter\":{\"Kerberos\":{" +
-            "\"LocalGroup\":{\"Name\":\"File Group\",\"Sid\":\"S-1-1-0\"}}}}}}");
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
         try
         {
-            var lookup = new Mock<Func<string, WindowsLocalGroupDetails>>();
-            lookup.Setup(x => x("File Group"))
-                .Returns(new WindowsLocalGroupDetails(new SecurityIdentifier("S-1-5-32-544"), true));
+            File.WriteAllText(appSettingsFilePath, FileGroupAppSettingsContent);
 
-            AssertSourceDescriptions(
-                CreateChainedConfiguration(instance),
-                $"appsettings.{instance}.json",
-                $"appsettings.{instance}.json",
-                lookup.Object);
-            AssertSourceDescriptions(
-                CreateChainedConfiguration(instance, "--kerberoslocalgroup:File Group"),
-                "startup argument --kerberoslocalgroup",
-                $"appsettings.{instance}.json",
-                lookup.Object);
-            AssertSourceDescriptions(
-                CreateChainedConfiguration(instance, "--kerberoslocalgroupsid:S-1-1-0"),
-                $"appsettings.{instance}.json",
-                "startup argument --kerberoslocalgroupsid",
-                lookup.Object);
-            AssertSourceDescriptions(
-                CreateChainedConfiguration(instance, "--kerberoslocalgroup:File Group", "--kerberoslocalgroupsid:S-1-1-0"),
-                "startup argument --kerberoslocalgroup",
-                "startup argument --kerberoslocalgroupsid",
-                lookup.Object);
+            var lookup = new Mock<Func<string, WindowsLocalGroupDetails>>();
+            lookup.Setup(x => x(FileGroupName))
+                .Returns(new WindowsLocalGroupDetails(new SecurityIdentifier("S-1-5-32-544"), true));
+            const string nameArgument = $"{KerberosLocalGroupParameter}{FileGroupName}";
+            const string sidArgument = $"{KerberosLocalGroupSidParameter}{FileGroupSid}";
+
+            AssertSourceDescriptions(CreateChainedConfiguration(), lookup.Object, AppSettingsSource, AppSettingsSource);
+            AssertSourceDescriptions(CreateChainedConfiguration(nameArgument), lookup.Object, NameArgumentSource, AppSettingsSource);
+            AssertSourceDescriptions(CreateChainedConfiguration(sidArgument), lookup.Object, AppSettingsSource, SidArgumentSource);
+            AssertSourceDescriptions(CreateChainedConfiguration(nameArgument, sidArgument), lookup.Object, NameArgumentSource, SidArgumentSource);
 
             var higherPriorityConfiguration = new ConfigurationBuilder()
-                .AddConfiguration(CreateChainedConfiguration(
-                    instance,
-                    "--kerberoslocalgroup:File Group",
-                    "--kerberoslocalgroupsid:S-1-1-0"))
+                .AddConfiguration(CreateChainedConfiguration(nameArgument, sidArgument))
                 .AddInMemoryCollection(new Dictionary<string, string>
                 {
-                    [ConfigurationConstants.KerberosLocalGroupNameKey] = "File Group",
+                    [ConfigurationConstants.KerberosLocalGroupNameKey] = FileGroupName,
                 })
                 .Build();
-            AssertSourceDescriptions(
-                higherPriorityConfiguration,
-                "configuration",
-                "startup argument --kerberoslocalgroupsid",
-                lookup.Object);
+            AssertSourceDescriptions(higherPriorityConfiguration, lookup.Object, "configuration", SidArgumentSource);
 
-            var invalidConfiguration = CreateChainedConfiguration(instance, "--kerberoslocalgroupsid:invalid");
-            var invalid = ValidateConfiguration(invalidConfiguration, lookup.Object);
-            Assert.Contains("SID from startup argument --kerberoslocalgroupsid is invalid", invalid, StringComparison.OrdinalIgnoreCase);
+            var invalid = ValidateConfiguration(CreateChainedConfiguration($"{KerberosLocalGroupSidParameter}invalid"), lookup.Object);
+            Assert.Contains($"SID from {SidArgumentSource} is invalid", invalid, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
-            DeleteAppSettingsFile(path);
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
         }
     }
 
@@ -269,21 +260,16 @@ public class KerberosOptionsValidator_Tests
         Assert.Contains(expectedSource, failureMessage, StringComparison.Ordinal);
     }
 
-    private static IConfiguration CreateChainedConfiguration(string instance, params string[] arguments)
+    private static IConfiguration CreateChainedConfiguration(params string[] arguments)
     {
-        var configuration = CreateConfiguration(instance, arguments);
         return new ConfigurationBuilder()
-            .AddConfiguration(new ConfigurationBuilder().AddConfiguration(configuration).Build())
+            .AddConfiguration(new ConfigurationBuilder().AddConfiguration(CreateConfiguration(arguments)).Build())
             .Build();
     }
 
-    private static IConfiguration CreateConfiguration(string instance, params string[] arguments)
+    private static IConfiguration CreateConfiguration(params string[] arguments)
     {
-        var allArguments = new List<string> { $"--instance:{instance}" };
-        allArguments.AddRange(arguments);
-        var configuration = CommandLineArgumentHelper.CreateConfiguration(
-            allArguments.ToArray(),
-            out var error);
+        var configuration = CommandLineArgumentHelper.CreateConfiguration(arguments, out var error);
         Assert.Null(error);
         return configuration;
     }
@@ -297,9 +283,9 @@ public class KerberosOptionsValidator_Tests
 
     private static void AssertSourceDescriptions(
         IConfiguration configuration,
+        Func<string, WindowsLocalGroupDetails> localGroupLookup,
         string expectedNameSource,
-        string expectedSidSource,
-        Func<string, WindowsLocalGroupDetails> localGroupLookup)
+        string expectedSidSource)
     {
         var failureMessage = ValidateConfiguration(configuration, localGroupLookup);
         Assert.Contains(
@@ -310,21 +296,6 @@ public class KerberosOptionsValidator_Tests
             $"configured SID '{configuration[ConfigurationConstants.KerberosLocalGroupSidKey]}' from {expectedSidSource}",
             failureMessage,
             StringComparison.Ordinal);
-    }
-
-    private static string WriteAppSettingsFile(string instance, string content)
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instance}.json");
-        File.WriteAllText(path, content);
-        return path;
-    }
-
-    private static void DeleteAppSettingsFile(string path)
-    {
-        if (File.Exists(path))
-        {
-            File.Delete(path);
-        }
     }
 
     private static string ValidateConfiguration(IConfiguration configuration, Func<string, WindowsLocalGroupDetails> localGroupLookup)
