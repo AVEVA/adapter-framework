@@ -13,6 +13,7 @@
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Generic;
+using System.Net;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -68,16 +69,23 @@ public class RequestProtectionMiddleware_Tests
     }
 
     [Fact]
-    public async Task Invoke_AddsDefaultContentSecurityPolicyHeader()
+    public async Task Invoke_ConfigurationRoute_UnapprovedHost_ReturnsBadRequest()
     {
-        var middleware = new RequestProtectionMiddleware(_ => Task.CompletedTask, CreateOptions());
+        var nextExecuted = false;
+        var middleware = new RequestProtectionMiddleware(_ =>
+        {
+            nextExecuted = true;
+            return Task.CompletedTask;
+        }, CreateOptions());
 
         var context = new DefaultHttpContext();
-        context.Request.Path = "/health";
+        context.Request.Path = "/api/v1/Configuration/System";
+        context.Request.Host = new HostString("unapproved-host");
 
         await middleware.Invoke(context);
 
-        Assert.Equal(RequestProtectionOptions.DefaultContentSecurityPolicy, context.Response.Headers["Content-Security-Policy"]);
+        Assert.False(nextExecuted);
+        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
     }
 
     [Fact]
@@ -101,7 +109,7 @@ public class RequestProtectionMiddleware_Tests
     }
 
     [Fact]
-    public async Task Invoke_ConfigurationRoute_OptionsWithoutRequiredHeader_Proceeds()
+    public async Task Invoke_ConfigurationRoute_ValidButUnapprovedOrigin_ReturnsForbidden()
     {
         var nextExecuted = false;
         var middleware = new RequestProtectionMiddleware(_ =>
@@ -111,13 +119,15 @@ public class RequestProtectionMiddleware_Tests
         }, CreateOptions());
 
         var context = new DefaultHttpContext();
-        context.Request.Method = HttpMethods.Options;
         context.Request.Path = "/api/v1/Configuration/System";
         context.Request.Host = new HostString("localhost");
+        context.Request.Headers[RequestProtectionOptions.RequiredXRequestedWithHeaderName] = RequestProtectionOptions.RequiredXRequestedWithHeaderValue;
+        context.Request.Headers["Origin"] = "https://unapproved.example.com";
 
         await middleware.Invoke(context);
 
-        Assert.True(nextExecuted);
+        Assert.False(nextExecuted);
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
     }
 
     [Fact]
@@ -152,7 +162,7 @@ public class RequestProtectionMiddleware_Tests
             return Task.CompletedTask;
         }, CreateOptions(new Dictionary<string, string>
         {
-            ["Cors:AllowedOrigins:0"] = "https://trusted.example.com",
+            ["ApplicationSettings:Cors:AllowedOrigins:0"] = "https://trusted.example.com",
         }));
 
         var context = new DefaultHttpContext();
@@ -166,12 +176,84 @@ public class RequestProtectionMiddleware_Tests
         Assert.True(nextExecuted);
     }
 
+    [Fact]
+    public async Task Invoke_ConfigurationRoute_PreflightRequest_Proceeds()
+    {
+        var nextExecuted = false;
+        var middleware = new RequestProtectionMiddleware(_ =>
+        {
+            nextExecuted = true;
+            return Task.CompletedTask;
+        }, CreateOptions());
+
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Options;
+        context.Request.Path = "/api/v1/Configuration/System";
+        context.Request.Host = new HostString("localhost");
+        context.Request.Headers["Origin"] = "https://localhost";
+        context.Request.Headers["Access-Control-Request-Method"] = "PUT";
+
+        await middleware.Invoke(context);
+
+        Assert.True(nextExecuted);
+    }
+
+    [Fact]
+    public async Task Invoke_ConfigurationRoute_OptionsWithoutPreflightHeaders_IsRejected()
+    {
+        var nextExecuted = false;
+        var middleware = new RequestProtectionMiddleware(_ =>
+        {
+            nextExecuted = true;
+            return Task.CompletedTask;
+        }, CreateOptions());
+
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Options;
+        context.Request.Path = "/api/v1/Configuration/System";
+        context.Request.Host = new HostString("localhost");
+
+        await middleware.Invoke(context);
+
+        Assert.False(nextExecuted);
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("https://trusted.example.com/path")]
+    [InlineData("https://trusted.example.com?x=1")]
+    [InlineData("https://trusted.example.com#frag")]
+    [InlineData("http://trusted.example.com")]
+    public async Task Invoke_ConfigurationRoute_OriginWithNonOriginComponents_IsRejected(string origin)
+    {
+        var nextExecuted = false;
+        var middleware = new RequestProtectionMiddleware(_ =>
+        {
+            nextExecuted = true;
+            return Task.CompletedTask;
+        }, CreateOptions(new Dictionary<string, string>
+        {
+            ["ApplicationSettings:Cors:AllowedOrigins:0"] = "https://trusted.example.com",
+        }));
+
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/api/v1/Configuration/System";
+        context.Request.Host = new HostString("localhost");
+        context.Request.Headers[RequestProtectionOptions.RequiredXRequestedWithHeaderName] = RequestProtectionOptions.RequiredXRequestedWithHeaderValue;
+        context.Request.Headers["Origin"] = origin;
+
+        await middleware.Invoke(context);
+
+        Assert.False(nextExecuted);
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+    }
+
     private static RequestProtectionOptions CreateOptions(Dictionary<string, string> values = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(values ?? new Dictionary<string, string>())
             .Build();
 
-        return RequestProtectionOptions.Create(configuration, "127.0.0.1");
+        return RequestProtectionOptions.Create(configuration, IPAddress.Parse("127.0.0.1"), "localhost", () => new[] { "localhost", "127.0.0.1" });
     }
 }

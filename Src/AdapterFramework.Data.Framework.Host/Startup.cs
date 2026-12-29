@@ -15,6 +15,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using AdapterFramework.Data.Framework.Abstractions.Administration;
@@ -73,6 +74,8 @@ public class Startup
 
     private JsonConfigurationProvider _configurationProvider;
     private readonly IConfiguration _appSettingsConfiguration;
+    private readonly IPAddress _bindAddress;
+    private readonly string _clientFacingHostName;
     private IEnumerable<Type> _sinkImplementations;
     private IEnumerable<Type> _adapterImplementations;
     private IEnumerable<Type> _edgeServiceImplementations;
@@ -82,18 +85,22 @@ public class Startup
 
     #region Public Methods
 
-    public Startup(IConfiguration appSettingsConfiguration, ILogManager logManager)
+    public Startup(IConfiguration appSettingsConfiguration, ILogManager logManager, IPAddress bindAddress, string clientFacingHostName)
     {
         ThrowHelper.ThrowIfArgumentNull(appSettingsConfiguration, nameof(appSettingsConfiguration));
         ThrowHelper.ThrowIfArgumentNull(logManager, nameof(logManager));
+        ThrowHelper.ThrowIfArgumentNull(bindAddress, nameof(bindAddress));
+        ThrowHelper.ThrowIfArgumentNull(clientFacingHostName, nameof(clientFacingHostName));
         _appSettingsConfiguration = appSettingsConfiguration;
         _logManager = logManager;
+        _bindAddress = bindAddress;
+        _clientFacingHostName = clientFacingHostName;
     }
 
     public void ConfigureServices(IServiceCollection services)
     {
         _configurationProvider = new JsonConfigurationProvider(SystemHost.ApplicationDataDirectory);
-        var requestProtectionOptions = RequestProtectionOptions.Create(_startupConfiguration, SystemHost.BindAddress);
+        var requestProtectionOptions = RequestProtectionOptions.Create(_appSettingsConfiguration, _bindAddress, _clientFacingHostName);
 
         if (_configurationProvider.TryGetConfiguration(EdgeSystemConstants.SystemComponentId, EdgeSystemConstants.SystemLevelResetMarkerFile,
             typeof(object), out _, out _))
@@ -243,6 +250,7 @@ public class Startup
         app.UseHstsMiddleware(SystemHost.HstsSettings);
         app.UseAllowRequestsMiddleware();
         app.UseRequestMetricsMiddleware();
+        app.UseContentSecurityPolicyMiddleware();
         app.UseRequestProtectionMiddleware();
 
         app.UseCors();

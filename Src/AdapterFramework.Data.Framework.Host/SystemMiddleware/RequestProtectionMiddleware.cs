@@ -24,7 +24,7 @@ namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
 
 public sealed class RequestProtectionMiddleware
 {
-    private const string ContentSecurityPolicyHeader = "Content-Security-Policy";
+    private const string AccessControlRequestMethodHeader = "Access-Control-Request-Method";
     private const string OriginHeader = "Origin";
 
     private static readonly PathString _configurationRoutePrefix =
@@ -43,8 +43,6 @@ public sealed class RequestProtectionMiddleware
     {
         ThrowHelper.ThrowIfArgumentNull(context, nameof(context));
 
-        context.Response.Headers[ContentSecurityPolicyHeader] = _requestProtectionOptions.ContentSecurityPolicy;
-
         if (!context.Request.Path.StartsWithSegments(_configurationRoutePrefix, StringComparison.OrdinalIgnoreCase))
         {
             await _next(context);
@@ -57,7 +55,7 @@ public sealed class RequestProtectionMiddleware
             return;
         }
 
-        if (HttpMethods.IsOptions(context.Request.Method))
+        if (IsCorsPreflightRequest(context.Request))
         {
             await _next(context);
             return;
@@ -113,18 +111,12 @@ public sealed class RequestProtectionMiddleware
             return false;
         }
 
-        if (!Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
+        if (!RequestProtectionOptions.TryNormalizeOrigin(origin, out var normalizedOrigin))
         {
             return false;
         }
 
-        if (!string.Equals(originUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(originUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var normalizedOrigin = originUri.GetLeftPart(UriPartial.Authority);
+        var originUri = new Uri(normalizedOrigin, UriKind.Absolute);
 
         if (IsSameValidatedApiOrigin(originUri, requestScheme, requestHost, requestPort))
         {
@@ -157,5 +149,12 @@ public sealed class RequestProtectionMiddleware
         }
 
         return originUri.Port == requestPort;
+    }
+
+    private static bool IsCorsPreflightRequest(HttpRequest request)
+    {
+        return HttpMethods.IsOptions(request.Method)
+            && request.Headers.ContainsKey(OriginHeader)
+            && request.Headers.ContainsKey(AccessControlRequestMethodHeader);
     }
 }

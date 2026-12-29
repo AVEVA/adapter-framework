@@ -18,12 +18,12 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.Extensions.Configuration;
+using AdapterFramework.Data.Framework.Host.Configuration;
 
 namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
 
 public sealed class RequestProtectionOptions
 {
-    public const string DefaultContentSecurityPolicy = "default-src 'self';object-src 'none';frame-ancestors 'none'";
     public const string RequiredXRequestedWithHeaderName = "X-Requested-With";
     public const string RequiredXRequestedWithHeaderValue = "XMLHttpRequest";
 
@@ -31,43 +31,131 @@ public sealed class RequestProtectionOptions
 
     public IReadOnlyCollection<string> AllowedOrigins { get; }
 
-    public string ContentSecurityPolicy { get; }
-
-    private RequestProtectionOptions(IEnumerable<string> allowedHosts, IEnumerable<string> allowedOrigins, string contentSecurityPolicy)
+    private RequestProtectionOptions(IEnumerable<string> allowedHosts, IEnumerable<string> allowedOrigins)
     {
-        AllowedHosts = Normalize(allowedHosts);
-        AllowedOrigins = Normalize(allowedOrigins);
-        ContentSecurityPolicy = string.IsNullOrWhiteSpace(contentSecurityPolicy) ? DefaultContentSecurityPolicy : contentSecurityPolicy.Trim();
+        AllowedHosts = allowedHosts.ToArray();
+        AllowedOrigins = allowedOrigins.ToArray();
     }
 
-    public static RequestProtectionOptions Create(IConfiguration configuration, string bindAddress)
+    public static RequestProtectionOptions Create(IConfiguration configuration, IPAddress bindAddress, string clientFacingHostName,
+        Func<IReadOnlyCollection<string>> resolveHostCandidates = null)
     {
         if (configuration is null)
         {
             throw new ArgumentNullException(nameof(configuration));
         }
 
-        var configuredAllowedHosts = configuration.GetSection("RequestOriginValidation:AllowedHosts").Get<string[]>();
-        var configuredAllowedOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
-        var contentSecurityPolicy = configuration.GetValue<string>("SecurityHeaders:ContentSecurityPolicy");
+        if (bindAddress is null)
+        {
+            throw new ArgumentNullException(nameof(bindAddress));
+        }
+
+        if (string.IsNullOrWhiteSpace(clientFacingHostName))
+        {
+            throw new ArgumentException("Value cannot be null or whitespace.", nameof(clientFacingHostName));
+        }
+
+        resolveHostCandidates ??= ResolveHostCandidates;
+
+        var configuredAllowedHosts = configuration.GetSection(ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey).Get<string[]>();
+        var configuredAllowedOrigins = configuration.GetSection(ConfigurationConstants.ApplicationCorsAllowedOriginsKey).Get<string[]>();
 
         var allowedHosts = configuredAllowedHosts?.Length > 0
-            ? configuredAllowedHosts
-            : GetDefaultAllowedHosts(bindAddress);
+            ? ValidateAllowedHosts(configuredAllowedHosts)
+            : GetDefaultAllowedHosts(bindAddress, clientFacingHostName, resolveHostCandidates);
 
-        return new RequestProtectionOptions(allowedHosts, configuredAllowedOrigins ?? Array.Empty<string>(), contentSecurityPolicy);
+        var allowedOrigins = configuredAllowedOrigins?.Length > 0
+            ? ValidateAllowedOrigins(configuredAllowedOrigins)
+            : Array.Empty<string>();
+
+        return new RequestProtectionOptions(allowedHosts, allowedOrigins);
     }
 
-    private static IReadOnlyCollection<string> Normalize(IEnumerable<string> values)
+    private static IReadOnlyCollection<string> ValidateAllowedHosts(IEnumerable<string> values)
     {
-        return values
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => value.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        var normalized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var value in values)
+        {
+            var candidate = value?.Trim();
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                throw new InvalidOperationException($"Invalid configuration entry in '{ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey}': '<empty>'.");
+            }
+
+            if (IPAddress.TryParse(candidate, out var ipAddress))
+            {
+                if (ipAddress.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+                {
+                    throw new InvalidOperationException($"Invalid configuration entry in '{ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey}': '{candidate}'. Only IPv4 addresses are supported.");
+                }
+
+                normalized.Add(candidate);
+                continue;
+            }
+
+            if (Uri.CheckHostName(candidate) == UriHostNameType.Unknown)
+            {
+                throw new InvalidOperationException($"Invalid configuration entry in '{ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey}': '{candidate}'.");
+            }
+
+            normalized.Add(candidate);
+        }
+
+        return normalized.ToArray();
     }
 
-    private static IEnumerable<string> GetDefaultAllowedHosts(string bindAddress)
+    private static IReadOnlyCollection<string> ValidateAllowedOrigins(IEnumerable<string> values)
+    {
+        var normalized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var value in values)
+        {
+            var candidate = value?.Trim();
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                throw new InvalidOperationException($"Invalid configuration entry in '{ConfigurationConstants.ApplicationCorsAllowedOriginsKey}': '<empty>'.");
+            }
+
+            if (!TryParseAllowedOrigin(candidate, out var normalizedOrigin))
+            {
+                throw new InvalidOperationException($"Invalid configuration entry in '{ConfigurationConstants.ApplicationCorsAllowedOriginsKey}': '{candidate}'.");
+            }
+
+            normalized.Add(normalizedOrigin);
+        }
+
+        return normalized.ToArray();
+    }
+
+    private static bool TryParseAllowedOrigin(string origin, out string normalizedOrigin)
+    {
+        normalizedOrigin = null;
+
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
+        {
+            return false;
+        }
+
+        if (!string.Equals(originUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(originUri.Host)
+            || !string.IsNullOrEmpty(originUri.Query)
+            || !string.IsNullOrEmpty(originUri.Fragment)
+            || !string.IsNullOrEmpty(originUri.UserInfo)
+            || (originUri.AbsolutePath != "/" && !string.IsNullOrEmpty(originUri.AbsolutePath)))
+        {
+            return false;
+        }
+
+        normalizedOrigin = originUri.IsDefaultPort
+            ? $"{Uri.UriSchemeHttps}://{originUri.Host}"
+            : $"{Uri.UriSchemeHttps}://{originUri.Host}:{originUri.Port}";
+
+        return true;
+    }
+
+    private static IEnumerable<string> GetDefaultAllowedHosts(IPAddress bindAddress, string clientFacingHostName,
+        Func<IReadOnlyCollection<string>> resolveHostCandidates)
     {
         var defaultHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -75,31 +163,48 @@ public sealed class RequestProtectionOptions
             "127.0.0.1",
         };
 
-        if (!string.Equals(bindAddress, "0.0.0.0", StringComparison.Ordinal))
+        if (IPAddress.IsLoopback(bindAddress))
         {
+            defaultHosts.Add(clientFacingHostName);
             return defaultHosts;
         }
 
-        try
+        foreach (var hostCandidate in resolveHostCandidates())
         {
-            var hostEntry = Dns.GetHostEntry(Dns.GetHostName());
-            if (!string.IsNullOrWhiteSpace(hostEntry.HostName))
+            if (string.IsNullOrWhiteSpace(hostCandidate))
             {
-                defaultHosts.Add(hostEntry.HostName);
+                continue;
             }
 
-            foreach (var ipAddress in hostEntry.AddressList)
-            {
-                if (ipAddress.AddressFamily == AddressFamily.InterNetwork)
-                {
-                    defaultHosts.Add(ipAddress.ToString());
-                }
-            }
-        }
-        catch (SocketException)
-        {
+            defaultHosts.Add(hostCandidate.Trim());
         }
 
         return defaultHosts;
+    }
+
+    private static IReadOnlyCollection<string> ResolveHostCandidates()
+    {
+        var hostEntry = Dns.GetHostEntry(Dns.GetHostName());
+        var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(hostEntry.HostName))
+        {
+            candidates.Add(hostEntry.HostName);
+        }
+
+        foreach (var ipAddress in hostEntry.AddressList)
+        {
+            if (ipAddress.AddressFamily == AddressFamily.InterNetwork)
+            {
+                candidates.Add(ipAddress.ToString());
+            }
+        }
+
+        return candidates.ToArray();
+    }
+
+    internal static bool TryNormalizeOrigin(string origin, out string normalizedOrigin)
+    {
+        return TryParseAllowedOrigin(origin, out normalizedOrigin);
     }
 }

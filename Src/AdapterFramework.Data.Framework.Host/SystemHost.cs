@@ -17,6 +17,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Security.Authentication;
 using System.Threading.Tasks;
@@ -64,7 +65,7 @@ public static class SystemHost
 
     public static int Port { get; private set; }
 
-    public static IPAddress BindAddress { get; private set; }
+    private static IPAddress BindAddress { get; set; }
 
     public static string BaseAddress { get; private set; }
 
@@ -155,8 +156,8 @@ public static class SystemHost
 
     private static IHostBuilder CreateHostBuilder(string[] args)
     {
-        IPAddress bindAddress = null;
         HostNameSet hostNames = null;
+        string clientFacingHost = null;
         try
         {
             BindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
@@ -170,7 +171,8 @@ public static class SystemHost
                 _systemLogger.LogWarning("Could not resolve the FQDN for {ShortName}. Using the short name for the base address and certificate name checks.", hostNames.ShortName);
             }
 
-            BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, bindAddress, Port);
+            clientFacingHost = GetClientFacingHost(BindAddress, hostNames);
+            BaseAddress = BuildBaseAddress(clientFacingHost, Port);
             _httpsServerCertificateRuntimeState = new HttpsServerCertificateRuntimeState(_configuration, hostNames, _systemLogger);
             _httpsServerCertificateRuntimeState.Start();
         }
@@ -192,7 +194,7 @@ public static class SystemHost
             })
             .ConfigureWebHostDefaults(webBuilder =>
             {
-                webBuilder.UseStartup(context => new Startup(context.Configuration, _logManager));
+                webBuilder.UseStartup(_ => new Startup(_configuration, _logManager, BindAddress, clientFacingHost));
                 webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
                 webBuilder.ConfigureLogging((logging) =>
                 {
@@ -248,5 +250,15 @@ public static class SystemHost
         }
 
         return string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, bindAddress, port);
+    }
+
+    private static string GetClientFacingHost(IPAddress bindAddress, HostNameSet hostNames)
+    {
+        if (IPAddress.IsLoopback(bindAddress))
+        {
+            return hostNames.FQDN ?? hostNames.ShortName;
+        }
+
+        return bindAddress.ToString();
     }
 }

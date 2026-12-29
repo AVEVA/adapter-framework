@@ -21,6 +21,9 @@ internal static class ConfigurationConstants
     internal const string ApplicationBindAddressKey = "ApplicationSettings:BindAddress";
     internal const string ApplicationHttpsSettingsKey = "ApplicationSettings:Https";
     internal const string ApplicationHstsSettingsKey = "ApplicationSettings:Https:Hsts";
+    internal const string ApplicationSecurityHeadersContentSecurityPolicyKey = "ApplicationSettings:SecurityHeaders:ContentSecurityPolicy";
+    internal const string ApplicationCorsAllowedOriginsKey = "ApplicationSettings:Cors:AllowedOrigins";
+    internal const string ApplicationRequestOriginValidationAllowedHostsKey = "ApplicationSettings:RequestOriginValidation:AllowedHosts";
     internal const string HstsMaxAgeDaysKey = "ApplicationSettings:Https:Hsts:MaxAgeDays";
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";

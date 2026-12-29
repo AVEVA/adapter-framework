@@ -14,6 +14,8 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using AdapterFramework.Data.Framework.Host.Configuration;
 
 namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
 
@@ -24,18 +26,29 @@ namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
 public class ContentSecurityPolicyMiddleware
 {
     private const string HeaderCspKey = "Content-Security-Policy";
-    private const string HeaderCspValue = "default-src 'self';object-src 'none';frame-ancestors 'none'";
+    internal const string DefaultContentSecurityPolicy = "default-src 'self';object-src 'none';frame-ancestors 'none'";
 
     private readonly RequestDelegate _next;
+    private readonly string _contentSecurityPolicy;
 
-    public ContentSecurityPolicyMiddleware(RequestDelegate next)
+    public ContentSecurityPolicyMiddleware(RequestDelegate next, IConfiguration configuration)
     {
         _next = next;
+        _contentSecurityPolicy = configuration.GetValue<string>(ConfigurationConstants.ApplicationSecurityHeadersContentSecurityPolicyKey);
+
+        if (string.IsNullOrWhiteSpace(_contentSecurityPolicy))
+        {
+            _contentSecurityPolicy = DefaultContentSecurityPolicy;
+        }
+        else
+        {
+            _contentSecurityPolicy = _contentSecurityPolicy.Trim();
+        }
     }
 
     public async Task Invoke(HttpContext context)
     {
-        context?.Response.Headers.Add(HeaderCspKey, HeaderCspValue);
+        context?.Response.Headers[HeaderCspKey] = _contentSecurityPolicy;
 
         await _next(context);
     }
