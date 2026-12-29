@@ -19,5 +19,11 @@ namespace AdapterFramework.Data.Framework.Host.Authentication;
 
 internal interface IGroupMembershipEvaluator
 {
+    /// <summary>
+    /// Gets the safe, human-readable reason recorded when a caller is not a member of the configured group.
+    /// </summary>
+    /// <value>A reason such as <c>not a member of local group '&lt;name&gt;' (&lt;SID&gt;)</c>.</value>
+    string DenialReason { get; }
+
     bool IsMember(ClaimsPrincipal principal);
 }
