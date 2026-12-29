@@ -16,9 +16,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using Microsoft.Extensions.Configuration;
 using AdapterFramework.Data.Framework.Host.Configuration;
-using System.Linq;
 
 namespace AdapterFramework.Data.Framework.Host.Helpers;
 
