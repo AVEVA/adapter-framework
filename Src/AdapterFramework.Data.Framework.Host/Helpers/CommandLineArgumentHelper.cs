@@ -39,7 +39,7 @@ internal class CommandLineArgumentHelper
 
         configurationBuilder.SetBasePath(baseDirectoryName);
         configurationBuilder.AddJsonFile(GetAppSettingsFileName(arguments), optional: false, reloadOnChange: false);
-                
+
         using (var jsonConfig = (ConfigurationRoot)configurationBuilder.Build())
         {
             applicationDataDir = jsonConfig[ConfigurationConstants.ApplicationDataDirectoryKey];
@@ -51,7 +51,7 @@ internal class CommandLineArgumentHelper
         if (applicationDataDirArgument != null)
         {
             if (!StartupArgumentsParser.TryGetStringArgumentValue(applicationDataDirArgument, ConfigurationConstants.ApplicationDataDirectoryParameter, out var applicationDataDirectory, out errorMessage))
-            {                
+            {
                 return null;
             }
 
@@ -63,7 +63,7 @@ internal class CommandLineArgumentHelper
         {
             return null;
         }
-        
+
         configurationBuilder.Add(new StartupArgumentConfigurationSource(configurationValueOverride));
         errorMessage = null;
         return configurationBuilder.Build();

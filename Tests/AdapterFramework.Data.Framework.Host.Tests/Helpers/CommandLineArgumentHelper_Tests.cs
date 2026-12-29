@@ -101,7 +101,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             var portFromFile = "4567";
             var dataDirectoryFromFile = "Adapters/Platform";
             var appSettingsFileContent = CreateAppSettingsContent(portFromFile, dataDirectoryFromFile);
-            
+
             File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
 
             var argumentList = new List<string>();

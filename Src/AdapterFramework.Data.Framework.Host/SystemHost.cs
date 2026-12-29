@@ -91,7 +91,7 @@ public static class SystemHost
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
         _logManager = new LogManager(configurationProvider);
-        _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);        
+        _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
 
         if (_configuration == null)
         {
@@ -136,7 +136,7 @@ public static class SystemHost
         catch (Exception ex)
         {
             if (ex is HostInitializationException)
-            {   
+            {
                 _systemLogger?.LogCritical(ex.InnerException, ex.Message);
                 throw new HostInitializationException(ex.Message, ex.InnerException);
             }
