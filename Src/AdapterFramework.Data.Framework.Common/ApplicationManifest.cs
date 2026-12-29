@@ -26,6 +26,7 @@ namespace AdapterFramework.Data.Framework.Common;
 public class ApplicationManifest : IApplicationManifest
 {
     private const string AdapterFrameworkPrefix = "AdapterFramework";
+    private const string LegacyAdapterDllNameBase = "OSIsoft.Data.Adapter";
     private const string SearchPattern = "*.dll";
     private static readonly object _lockObj = new();
     private static readonly HashSet<string> _availableComponents = new(StringComparer.OrdinalIgnoreCase);
@@ -51,7 +52,7 @@ public class ApplicationManifest : IApplicationManifest
         {
             if (_availableComponents.Count < 1)
             {
-                GetAvailableAdapterFrameworkComponentsAndFrameworkVersion(out var adapterFrameworkVersion);
+                GetAvailableAdapterFrameworkComponentsAndFrameworkVersion(AppContext.BaseDirectory, out var adapterFrameworkVersion);
                 _adapterFrameworkVersion = adapterFrameworkVersion;
             }
 
@@ -145,10 +146,24 @@ public class ApplicationManifest : IApplicationManifest
         return false;
     }
 
-    private static void GetAvailableAdapterFrameworkComponentsAndFrameworkVersion(out Version adapterFrameworkVersion)
+    private static bool TryGetLegacyAdapterType(string assemblyPath, out string adapterType)
+    {
+        try
+        {
+            return TryGetAdapterType(assemblyPath, out adapterType);
+        }
+        catch (Exception ex) when (ex is IOException or BadImageFormatException or ReflectionTypeLoadException)
+        {
+            // Such as a DLL left from before an upgrade. The host skips it too when it looks for adapters.
+            adapterType = string.Empty;
+            return false;
+        }
+    }
+
+    internal static void GetAvailableAdapterFrameworkComponentsAndFrameworkVersion(string directory, out Version adapterFrameworkVersion)
     {
         adapterFrameworkVersion = null;
-        var assemblies = Directory.GetFiles(AppContext.BaseDirectory, SearchPattern);
+        var assemblies = Directory.GetFiles(directory, SearchPattern);
         foreach (var assembly in assemblies)
         {
             var assemblyName = Path.GetFileNameWithoutExtension(assembly);
@@ -170,6 +185,11 @@ public class ApplicationManifest : IApplicationManifest
                     var abstractionsAssembly = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(assembly);
                     adapterFrameworkVersion = abstractionsAssembly.GetName().Version;
                 }
+            }
+            else if (assemblyName.StartsWith(LegacyAdapterDllNameBase, StringComparison.OrdinalIgnoreCase)
+                && TryGetLegacyAdapterType(assembly, out var legacyAdapterType))
+            {
+                _edgeAdapterTypes.Add(legacyAdapterType);
             }
         }
     }
