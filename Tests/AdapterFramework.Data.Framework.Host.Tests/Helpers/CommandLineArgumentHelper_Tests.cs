@@ -61,13 +61,30 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [InlineData(TestAppDataDirectory, "65535", "  ")]
     internal void CreateConfiguration_InvalidArguments_Test(string dataDirectoryArgument, string portArgument, string machineNameArgument)
     {
-        var argumentList = new List<string>();
-        argumentList.Add($"{AppDataDirectoryKeyword}{dataDirectoryArgument}");
-        argumentList.Add($"{PortKeyword}{portArgument}");
-        argumentList.Add($"{DeviceNameKeyword}{machineNameArgument}");
-        var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error);
-        Assert.NotEmpty(error);
-        Assert.Null(config);
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var portFromFile = "4567";
+            var dataDirectoryFromFile = "Adapters/Platform";
+            var appSettingsFileContent = CreateAppSettingsContent(portFromFile, dataDirectoryFromFile);
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var argumentList = new List<string>();
+            argumentList.Add($"{AppDataDirectoryKeyword}{dataDirectoryArgument}");
+            argumentList.Add($"{PortKeyword}{portArgument}");
+            argumentList.Add($"{DeviceNameKeyword}{machineNameArgument}");
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _, out var _);
+            Assert.NotEmpty(error);
+            Assert.Null(config);
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
     }
 
     [Theory]
@@ -83,14 +100,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
         {
             var portFromFile = "4567";
             var dataDirectoryFromFile = "Adapters/Platform";
-            var appSettingsFileContent =
-            "{" +
-              "\"ApplicationSettings\": {" +
-                 $"\"Port\": {portFromFile}," +
-                 $"\"ApplicationDataDirectory\": \"{dataDirectoryFromFile}\"" +
-              "}" +
-            "}";
-
+            var appSettingsFileContent = CreateAppSettingsContent(portFromFile, dataDirectoryFromFile);
+            
             File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
 
             var argumentList = new List<string>();
@@ -109,7 +120,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add($"{DeviceNameKeyword.ToUpperInvariant()}{machineNameArgument}");
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error);
+            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _, out var _);
             Assert.Null(error);
             Assert.NotNull(config);
 
@@ -285,5 +296,18 @@ public class CommandLineArgumentHelper_Tests : IDisposable
         }
 
         _disposed = true;
+    }
+
+    private static string CreateAppSettingsContent(string port, string dataDirectory)
+    {
+        return "{" +
+              "\"ApplicationSettings\": {" +
+                 $"\"Port\": {port}," +
+                 $"\"ApplicationDataDirectory\": \"{dataDirectory}\"," +
+                 "\"Https\": {" +
+                    $"\"Port\": {port}" +
+                 "}" +
+              "}" +
+            "}";
     }
 }
