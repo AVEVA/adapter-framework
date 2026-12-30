@@ -13,10 +13,10 @@
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 using System;
-using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Security.Authentication;
 using System.Threading.Tasks;
@@ -142,9 +142,8 @@ public static class SystemHost
         }
         catch (Exception ex) when (ex is OptionsValidationException or ApplicationSettingsException)
         {
-            Environment.ExitCode = 1;
             _systemLogger?.LogCritical(ex, "Adapter startup configuration is invalid. The adapter is shutting down.");
-            return;
+            throw new HostInitializationException(ex.Message, ex);
         }
         catch (Exception ex)
         {
@@ -173,8 +172,9 @@ public static class SystemHost
 
     private static IHostBuilder CreateHostBuilder(string[] args)
     {
-        IPAddress bindAddress = null;
         HostNameSet hostNames = null;
+        string clientFacingHost = null;
+        IPAddress bindAddress = null;
         try
         {
             // If bind address is not set and authentication mode is None, default to loopback address
@@ -198,14 +198,13 @@ public static class SystemHost
                 _systemLogger.LogWarning("Could not resolve the FQDN for {ShortName}. Using the short name for the base address and certificate name checks.", hostNames.ShortName);
             }
 
-            // Loopback binds are only reachable via 127.0.0.1; otherwise use the host name the certificate is issued for.
-            var baseHost = HostHelper.IsLoopback(bindAddress) ? ConfigurationConstants.LoopbackBindAddr : hostNames.FQDN ?? hostNames.ShortName;
-            BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, baseHost, Port);
+            clientFacingHost = GetClientFacingHost(bindAddress, hostNames);
+            BaseAddress = new UriBuilder(Uri.UriSchemeHttps, clientFacingHost, Port).Uri.GetLeftPart(UriPartial.Authority);
             _httpsServerCertificateRuntimeState = new HttpsServerCertificateRuntimeState(_configuration, hostNames, _systemLogger, null, null, null, _commandLineOverridesSelectionMode);
             _httpsServerCertificateRuntimeState.Start();
         }
         catch (Exception e)
-        {            
+        {
             throw new HostInitializationException("Critical error occurred while initializing the host.", e);
         }
 
@@ -227,7 +226,7 @@ public static class SystemHost
             })
             .ConfigureWebHostDefaults(webBuilder =>
             {
-                webBuilder.UseStartup(context => new Startup(context.Configuration, _logManager));
+                webBuilder.UseStartup(_ => new Startup(_configuration, _logManager, bindAddress, clientFacingHost));
                 webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
                 webBuilder.ConfigureLogging((logging) =>
                 {
@@ -273,5 +272,15 @@ public static class SystemHost
     private static string GetLoggingDirectoryPath(IConfigurationProvider configurationProvider)
     {
         return Path.Combine(configurationProvider.GetCommonApplicationDataDirectoryPath(), EdgeSystemConstants.LoggingDirectoryName, " ").TrimEnd();
+    }
+
+    private static string GetClientFacingHost(IPAddress bindAddress, HostNameSet hostNames)
+    {
+        if (IPAddress.Any.Equals(bindAddress) || IPAddress.IPv6Any.Equals(bindAddress))
+        {
+            return hostNames.FQDN ?? hostNames.ShortName;
+        }
+
+        return bindAddress.ToString();
     }
 }

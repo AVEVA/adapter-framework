@@ -29,8 +29,13 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     private const string AppDataDirectoryKeyword = "--appLicationdatadirectory:";
     private const string PortKeyword = "--port:";
     private const string DeviceNameKeyword = "--deviceName:";
+    private const string BindAddressKeyword = "--bindaddress:";
+    private const string CorsAllowedOriginsKeyword = "--corsallowedorigins:";
+    private const string SecurityCspKeyword = "--securitycsp:";
+    private const string ApiAllowedHostsKeyword = "--apiallowedhosts:";
     private const string TestAppDataDirectory = "test/";
     private const string TestMachineName = "TestMachine";
+    private const string TestBindAddress = "0.0.0.0";
 
     private readonly TextWriter _defaultTextWriter;
     private bool _disposed;
@@ -419,6 +424,322 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 File.Delete(appSettingsFilePath);
             }
         }
+
+    }
+
+    [Fact]
+    internal void CreateConfiguration_SecurityOverrides_CliPrecedenceAndFileNotPersisted_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var originalAppSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"," +
+                 "\"Https\": { \"Port\": 4567 }," +
+                 "\"Cors\": { \"AllowedOrigins\": [\"https://json.example.com\"] }," +
+                 "\"SecurityHeaders\": { \"ContentSecurityPolicy\": \"default-src 'self'\" }," +
+                 "\"RequestOriginValidation\": { \"AllowedHosts\": [\"json-host\"] }" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, originalAppSettingsFileContent);
+
+            const string cliOrigins = "[\"https://cli.example.com\"]";
+            const string cliCsp = "default-src 'none'; frame-ancestors 'none'";
+            const string cliHosts = "[\"localhost\",\"127.0.0.1\"]";
+
+            var arguments = new[]
+            {
+                $"{CorsAllowedOriginsKeyword}{cliOrigins}",
+                $"{SecurityCspKeyword}{cliCsp}",
+                $"{ApiAllowedHostsKeyword}{cliHosts}",
+            };
+
+            var config = CommandLineArgumentHelper.CreateConfiguration(arguments, out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal(cliOrigins, config.GetValue<string>(ConfigurationConstants.ApplicationCorsAllowedOriginsKey));
+            Assert.Equal(cliCsp, config.GetValue<string>(ConfigurationConstants.ApplicationSecurityHeadersContentSecurityPolicyKey));
+            Assert.Equal(cliHosts, config.GetValue<string>(ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey));
+
+            Assert.Equal(originalAppSettingsFileContent, File.ReadAllText(appSettingsFilePath));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("--corsallowedorigins:not-json")]
+    [InlineData("--apiallowedhosts:not-json")]
+    internal void CreateConfiguration_InvalidJsonArrayOverrides_ReturnError(string argument)
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"," +
+                 "\"Https\": { \"Port\": 4567 }" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var config = CommandLineArgumentHelper.CreateConfiguration(new[] { argument }, out var error);
+
+            Assert.NotNull(error);
+            Assert.Null(config);
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_CorsAllowedOriginsOverride_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"," +
+                 "\"Https\": { \"Port\": 4567 }" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var arguments = new[] { $"{CorsAllowedOriginsKeyword}[\"https://ui.example.com\",\"https://ops.example.com\"]" };
+            var config = CommandLineArgumentHelper.CreateConfiguration(arguments, out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal("[\"https://ui.example.com\",\"https://ops.example.com\"]", config.GetValue<string>(ConfigurationConstants.ApplicationCorsAllowedOriginsKey));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_ApiAllowedHostsOverride_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"," +
+                 "\"Https\": { \"Port\": 4567 }" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var arguments = new[] { $"{ApiAllowedHostsKeyword}[\"localhost\",\"127.0.0.1\"]" };
+            var config = CommandLineArgumentHelper.CreateConfiguration(arguments, out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal("[\"localhost\",\"127.0.0.1\"]", config.GetValue<string>(ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_SecurityCspOverride_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"," +
+                 "\"Https\": { \"Port\": 4567 }" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            const string csp = "default-src 'none'; frame-ancestors 'none'";
+            var arguments = new[] { $"{SecurityCspKeyword}{csp}" };
+            var config = CommandLineArgumentHelper.CreateConfiguration(arguments, out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal(csp, config.GetValue<string>(ConfigurationConstants.ApplicationSecurityHeadersContentSecurityPolicyKey));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_InvalidBindAddressArgument_IsPreservedForCentralValidation_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"Port\": 4567," +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var argumentList = new List<string>
+            {
+                $"{BindAddressKeyword}invalid-address",
+            };
+
+            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal("invalid-address", config.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_ValidBindAddressArgument_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"Port\": 4567," +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var argumentList = new List<string>
+            {
+                $"{BindAddressKeyword}{TestBindAddress}",
+            };
+
+            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal(TestBindAddress, config.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_BindAddressFromJson_UsedWhenCliMissing_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"," +
+                 "\"BindAddress\": \"10.20.30.40\"," +
+                 "\"Https\": { \"Port\": 4567 }" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var config = CommandLineArgumentHelper.CreateConfiguration(Array.Empty<string>(), out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal("10.20.30.40", config.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_BindAddressCliOverridesJson_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"," +
+                 "\"BindAddress\": \"10.20.30.40\"," +
+                 "\"Https\": { \"Port\": 4567 }" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var arguments = new[] { $"{BindAddressKeyword}127.0.0.1" };
+            var config = CommandLineArgumentHelper.CreateConfiguration(arguments, out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal("127.0.0.1", config.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
     }
 
     [Theory]
@@ -674,17 +995,18 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     }
 
     [Fact]
-    internal void CreateConfiguration_KerberosAndHttpsArguments_OverrideSettingsTogether()
+    internal void CreateConfiguration_WindowsBetaArguments_OverrideSettingsTogether()
     {
         var instanceId = Guid.NewGuid().ToString("N");
         var settingsPath = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instanceId}.json");
         try
         {
             File.WriteAllText(settingsPath, """
-                {"ApplicationSettings":{"Authorization":{"AccessAdapter":{"Kerberos":{"LocalGroup":{"Name":"Old Group","Sid":"S-1-5-21-1"}}}}}}
+                {"ApplicationSettings":{"Authentication":{"Mode":"None"},"Authorization":{"AccessAdapter":{"Kerberos":{"LocalGroup":{"Name":"Old Group","Sid":"S-1-5-21-1"}}}}}}
                 """);
             var configuration = CommandLineArgumentHelper.CreateConfiguration(
-                [$"--instance:{instanceId}", "--kerberoslocalgroup:AVEVA Adapter API Users", "--kerberoslocalgroupsid:S-1-5-21-123",
+                [$"--instance:{instanceId}", "--AUTHMODE:kerberos", "--kerberoslocalgroup:AVEVA Adapter API Users", "--kerberoslocalgroupsid:S-1-5-21-123",
+                    """--apiallowedhosts:["adapter.example.com"]""",
                     "--httpscertthumbprint:ABCDEF1234567890ABCDEF1234567890ABCDEF12"],
                 out var error, out _, out _, out var certificateSelectionOverridden);
             using var configurationLifetime = configuration as IDisposable;
@@ -692,6 +1014,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             Assert.Null(error);
             Assert.NotNull(configuration);
             Assert.True(certificateSelectionOverridden);
+            Assert.Equal("Kerberos", configuration[ConfigurationConstants.AuthModeKey]);
+            Assert.Equal("""["adapter.example.com"]""", configuration[ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey]);
             Assert.Equal("AVEVA Adapter API Users", configuration[ConfigurationConstants.KerberosLocalGroupNameKey]);
             Assert.Equal("S-1-5-21-123", configuration[ConfigurationConstants.KerberosLocalGroupSidKey]);
             Assert.Equal("ABCDEF1234567890ABCDEF1234567890ABCDEF12", configuration[ConfigurationConstants.ServerCertificateThumbprintKey]);
@@ -703,9 +1027,34 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     }
 
     [Theory]
+    [InlineData("--authmode")]
+    [InlineData("--authmode:")]
+    [InlineData("--authmode:Bearer")]
+    [InlineData("--authmode:1")]
+    internal void CreateConfiguration_InvalidBetaAuthMode_RejectsStartup(string argument)
+    {
+        var instanceId = Guid.NewGuid().ToString("N");
+        var settingsPath = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instanceId}.json");
+        try
+        {
+            File.WriteAllText(settingsPath, "{\"ApplicationSettings\":{\"Authentication\":{\"Mode\":\"None\"}}}");
+            var configuration = CommandLineArgumentHelper.CreateConfiguration([$"--instance:{instanceId}", argument], out var error);
+
+            Assert.Null(configuration);
+            Assert.Contains("--authmode", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(settingsPath);
+        }
+    }
+
+    [Theory]
     [InlineData("--kerberoslocalgroup:")]
     [InlineData("--kerberoslocalgroup:   ")]
     [InlineData("--kerberoslocalgroupsid:")]
+    [InlineData("--kerberoslocalgroup")]
+    [InlineData("--KERBEROSLOCALGROUPSID")]
     internal void CreateConfiguration_EmptyKerberosArgument_ReturnsError(string argument)
     {
         var instanceId = Guid.NewGuid().ToString("N");

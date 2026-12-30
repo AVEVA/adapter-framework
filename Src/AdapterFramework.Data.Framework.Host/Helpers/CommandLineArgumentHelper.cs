@@ -64,9 +64,14 @@ internal class CommandLineArgumentHelper
             return null;
         }
         
-        configurationBuilder.AddInMemoryCollection(configurationValueOverride);
+        configurationBuilder.Add(new StartupArgumentConfigurationSource(configurationValueOverride));
         errorMessage = null;
         return configurationBuilder.Build();
+    }
+
+    internal static IConfiguration CreateConfiguration(string[] arguments, out string errorMessage)
+    {
+        return CreateConfiguration(arguments, out errorMessage, out _, out _, out _);
     }
 
     private static string GetAppSettingsFileName(string[] arguments)
@@ -75,7 +80,7 @@ internal class CommandLineArgumentHelper
 
         foreach (var argument in arguments)
         {
-            if (argument.StartsWith(ConfigurationConstants.InstanceParameter, StringComparison.InvariantCultureIgnoreCase))
+            if (argument.StartsWith(ConfigurationConstants.InstanceParameter, StringComparison.OrdinalIgnoreCase))
             {
                 var instanceId = argument[ConfigurationConstants.InstanceParameter.Length..].TrimEnd();
                 if (!instanceId.Equals(ConfigurationConstants.DefaultInstanceId, StringComparison.InvariantCultureIgnoreCase))

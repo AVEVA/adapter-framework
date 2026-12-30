@@ -17,12 +17,21 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using AdapterFramework.Data.Framework.Host.Helpers;
 
 namespace AdapterFramework.Data.Framework.Host.Configuration;
 
 internal class StartupArgumentsParser
 {
+    private static readonly (string Parameter, string Key, bool IsJsonArray)[] RequestProtectionArguments =
+    {
+        (ConfigurationConstants.ApplicationBindAddressParameter, ConfigurationConstants.ApplicationBindAddressKey, false),
+        (ConfigurationConstants.CorsAllowedOriginsParameter, ConfigurationConstants.ApplicationCorsAllowedOriginsKey, true),
+        (ConfigurationConstants.SecurityContentSecurityPolicyParameter, ConfigurationConstants.ApplicationSecurityHeadersContentSecurityPolicyKey, false),
+        (ConfigurationConstants.ApiAllowedHostsParameter, ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey, true),
+    };
+
     public static bool Parse(string[] arguments, Dictionary<string, string> configurationValueOverride, out string errorMessage, out string warningMessage, out bool commandLineOverridesSelectionMode)
     {
         errorMessage = null;
@@ -39,6 +48,64 @@ internal class StartupArgumentsParser
 
         foreach (var argument in arguments)
         {
+            if (argument.Equals(ConfigurationConstants.AuthModeParameter.TrimEnd(':'), StringComparison.OrdinalIgnoreCase) ||
+                argument.StartsWith(ConfigurationConstants.AuthModeParameter, StringComparison.OrdinalIgnoreCase))
+            {
+                var mode = argument.Length >= ConfigurationConstants.AuthModeParameter.Length
+                    ? argument[ConfigurationConstants.AuthModeParameter.Length..].Trim()
+                    : string.Empty;
+                if (mode.Equals(nameof(ConfigurationConstants.AuthModeEnum.Kerberos), StringComparison.OrdinalIgnoreCase))
+                {
+                    configurationValueOverride[ConfigurationConstants.AuthModeKey] = nameof(ConfigurationConstants.AuthModeEnum.Kerberos);
+                }
+                else if (mode.Equals(nameof(ConfigurationConstants.AuthModeEnum.None), StringComparison.OrdinalIgnoreCase))
+                {
+                    configurationValueOverride[ConfigurationConstants.AuthModeKey] = nameof(ConfigurationConstants.AuthModeEnum.None);
+                }
+                else
+                {
+                    errorMessage = "Startup argument --authmode requires Kerberos or None. Bearer is not supported.";
+                    return false;
+                }
+
+                continue;
+            }
+
+            foreach (var (parameter, key, isJsonArray) in RequestProtectionArguments)
+            {
+                if (argument.Equals(parameter.TrimEnd(':'), StringComparison.OrdinalIgnoreCase))
+                {
+                    errorMessage = $"Invalid input provided for startup argument {argument}. Expected {parameter}<value>.";
+                    return false;
+                }
+
+                if (!argument.StartsWith(parameter, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!TryGetStringArgumentValue(argument, parameter, out var value, out errorMessage))
+                {
+                    return false;
+                }
+
+                if (isJsonArray && !IsJsonStringArray(value))
+                {
+                    errorMessage = $"Invalid input provided for startup argument {parameter}. Expected a JSON array of strings.";
+                    return false;
+                }
+
+                configurationValueOverride[key] = value;
+                break;
+            }
+
+            if (argument.Equals(ConfigurationConstants.KerberosLocalGroupParameter.TrimEnd(':'), StringComparison.OrdinalIgnoreCase) ||
+                argument.Equals(ConfigurationConstants.KerberosLocalGroupSidParameter.TrimEnd(':'), StringComparison.OrdinalIgnoreCase))
+            {
+                errorMessage = $"Invalid input provided for startup argument {argument}. Expected {argument}:<value>.";
+                return false;
+            }
+
             var kerberosParameter = argument.StartsWith(ConfigurationConstants.KerberosLocalGroupParameter, StringComparison.InvariantCultureIgnoreCase)
                 ? ConfigurationConstants.KerberosLocalGroupParameter
                 : argument.StartsWith(ConfigurationConstants.KerberosLocalGroupSidParameter, StringComparison.InvariantCultureIgnoreCase)
@@ -205,6 +272,18 @@ internal class StartupArgumentsParser
         }
 
         return true;
+    }
+
+    private static bool IsJsonStringArray(string value)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<string[]>(value) is { } values && values.All(item => item != null);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     internal static bool TryGetStringArgumentValue(string inputArgument, string argumentName, out string argumentValue, out string errorMessage)
