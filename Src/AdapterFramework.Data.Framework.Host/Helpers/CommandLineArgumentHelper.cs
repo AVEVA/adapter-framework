@@ -39,7 +39,7 @@ internal class CommandLineArgumentHelper
         var configurationValueOverride = new Dictionary<string, string>();
         foreach (var argument in arguments)
         {
-            if (argument.Contains(ConfigurationConstants.ApplicationDataDirectoryParameter, StringComparison.InvariantCultureIgnoreCase))
+            if (argument.StartsWith(ConfigurationConstants.ApplicationDataDirectoryParameter, StringComparison.OrdinalIgnoreCase))
             {
                 if (!TryGetStringArgumentValue(argument, ConfigurationConstants.ApplicationDataDirectoryParameter, out var applicationDataDirectory, out errorMessage))
                 {
@@ -49,7 +49,7 @@ internal class CommandLineArgumentHelper
                 configurationValueOverride[ConfigurationConstants.ApplicationDataDirectoryKey] = applicationDataDirectory;
             }
 
-            if (argument.Contains(ConfigurationConstants.ApplicationPortParameter, StringComparison.InvariantCultureIgnoreCase))
+            if (argument.StartsWith(ConfigurationConstants.ApplicationPortParameter, StringComparison.OrdinalIgnoreCase))
             {
                 var applicationPortString = argument[ConfigurationConstants.ApplicationPortParameter.Length..].Trim();
                 if (!int.TryParse(applicationPortString, out var applicationPort) ||
@@ -63,7 +63,17 @@ internal class CommandLineArgumentHelper
                 configurationValueOverride[ConfigurationConstants.ApplicationPortKey] = applicationPortString;
             }
 
-            if (argument.Contains(ConfigurationConstants.DeviceNameParameter, StringComparison.InvariantCultureIgnoreCase))
+            if (argument.StartsWith(ConfigurationConstants.ApplicationBindAddressParameter, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryGetStringArgumentValue(argument, ConfigurationConstants.ApplicationBindAddressParameter, out var bindAddressString, out errorMessage))
+                {
+                    return null;
+                }
+
+                configurationValueOverride[ConfigurationConstants.ApplicationBindAddressKey] = bindAddressString;
+            }
+
+            if (argument.StartsWith(ConfigurationConstants.DeviceNameParameter, StringComparison.OrdinalIgnoreCase))
             {
                 if (!TryGetStringArgumentValue(argument, ConfigurationConstants.DeviceNameParameter, out var deviceName, out errorMessage))
                 {
@@ -98,7 +108,7 @@ internal class CommandLineArgumentHelper
 
         foreach (var argument in arguments)
         {
-            if (argument.Contains(ConfigurationConstants.InstanceParameter, StringComparison.InvariantCultureIgnoreCase))
+            if (argument.StartsWith(ConfigurationConstants.InstanceParameter, StringComparison.OrdinalIgnoreCase))
             {
                 var instanceId = argument[ConfigurationConstants.InstanceParameter.Length..].TrimEnd();
                 if (!instanceId.Equals(ConfigurationConstants.DefaultInstanceId, StringComparison.InvariantCultureIgnoreCase))
@@ -112,4 +122,5 @@ internal class CommandLineArgumentHelper
 
         return appSettingsFile;
     }
+
 }

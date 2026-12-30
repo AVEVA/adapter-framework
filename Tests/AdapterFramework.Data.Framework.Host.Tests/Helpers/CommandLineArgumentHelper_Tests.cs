@@ -28,8 +28,10 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     private const string AppDataDirectoryKeyword = "--appLicationdatadirectory:";
     private const string PortKeyword = "--port:";
     private const string DeviceNameKeyword = "--deviceName:";
+    private const string BindAddressKeyword = "--bindaddress:";
     private const string TestAppDataDirectory = "test/";
     private const string TestMachineName = "TestMachine";
+    private const string TestBindAddress = "0.0.0.0";
 
     private readonly TextWriter _defaultTextWriter;
     private bool _disposed;
@@ -130,6 +132,143 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             }
 
             Assert.Equal(machineNameArgument, config.GetValue<string>(ConfigurationConstants.DeviceNameKey));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_InvalidBindAddressArgument_IsPreservedForCentralValidation_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"Port\": 4567," +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var argumentList = new List<string>
+            {
+                $"{BindAddressKeyword}invalid-address",
+            };
+
+            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal("invalid-address", config.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_ValidBindAddressArgument_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"Port\": 4567," +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var argumentList = new List<string>
+            {
+                $"{BindAddressKeyword}{TestBindAddress}",
+            };
+
+            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal(TestBindAddress, config.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_BindAddressFromJson_UsedWhenCliMissing_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"," +
+                 "\"BindAddress\": \"10.20.30.40\"," +
+                 "\"Https\": { \"Port\": 4567 }" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var config = CommandLineArgumentHelper.CreateConfiguration(Array.Empty<string>(), out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal("10.20.30.40", config.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey));
+        }
+        finally
+        {
+            if (File.Exists(appSettingsFilePath))
+            {
+                File.Delete(appSettingsFilePath);
+            }
+        }
+    }
+
+    [Fact]
+    internal void CreateConfiguration_BindAddressCliOverridesJson_Test()
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        try
+        {
+            var appSettingsFileContent =
+            "{" +
+              "\"ApplicationSettings\": {" +
+                 "\"ApplicationDataDirectory\": \"Adapters/Platform\"," +
+                 "\"BindAddress\": \"10.20.30.40\"," +
+                 "\"Https\": { \"Port\": 4567 }" +
+              "}" +
+            "}";
+
+            File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
+
+            var arguments = new[] { $"{BindAddressKeyword}127.0.0.1" };
+            var config = CommandLineArgumentHelper.CreateConfiguration(arguments, out var error);
+
+            Assert.Null(error);
+            Assert.NotNull(config);
+            Assert.Equal("127.0.0.1", config.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey));
         }
         finally
         {

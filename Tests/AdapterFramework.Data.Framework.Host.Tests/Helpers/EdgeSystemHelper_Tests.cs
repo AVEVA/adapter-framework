@@ -68,14 +68,14 @@ public class EdgeSystemHelper_Tests
     }
 
     /// <summary>
-    /// Verifies that missing BindAddress throws.
+    /// Verifies that missing BindAddress falls back to default.
     /// </summary>
     [Fact]
-    public void GetBindAddress_WhenNotSet_Throws()
+    public void GetBindAddress_WhenNotSet_ReturnsDefault()
     {
         var configuration = CreateConfiguration("1", bindAddress: null);
 
-        Assert.Throws<InvalidOperationException>(() => EdgeSystemHelper.GetBindAddress(configuration));
+        Assert.Equal(IPAddress.Parse(ConfigurationConstants.DefaultBindAddress), EdgeSystemHelper.GetBindAddress(configuration));
     }
 
     /// <summary>
@@ -85,7 +85,6 @@ public class EdgeSystemHelper_Tests
     [InlineData("0.0.0.0", "0.0.0.0")]
     [InlineData("127.0.0.1", "127.0.0.1")]
     [InlineData("192.168.1.100", "192.168.1.100")]
-    [InlineData("localhost", "127.0.0.1")]
     public void GetBindAddress_WhenSet_ReturnsParsedValue(string bindAddress, string expectedResult)
     {
         var configuration = CreateConfiguration("1", bindAddress: bindAddress);
@@ -99,7 +98,6 @@ public class EdgeSystemHelper_Tests
     /// </summary>
     [Theory]
     [InlineData("::1")]
-    [InlineData("address.invalid")]
     [InlineData("1.2.3.4.5")]
     [InlineData("256.0.0.1")]
     public void GetBindAddress_InvalidAddresses_Throws(string bindAddress)
@@ -107,6 +105,32 @@ public class EdgeSystemHelper_Tests
         var configuration = CreateConfiguration("1", bindAddress: bindAddress);
 
         Assert.Throws<InvalidOperationException>(() => EdgeSystemHelper.GetBindAddress(configuration));
+    }
+
+    [Fact]
+    public void GetBindAddress_HostNameResolvingSingleIpv4_ReturnsResolvedAddress()
+    {
+        var configuration = CreateConfiguration("1", bindAddress: "adapter-host");
+
+        var result = EdgeSystemHelper.GetBindAddress(configuration, _ => new[]
+        {
+            IPAddress.Parse("10.1.2.3"),
+        });
+
+        Assert.Equal(IPAddress.Parse("10.1.2.3"), result);
+    }
+
+    [Fact]
+    public void GetBindAddress_HostNameResolvingIpv6Only_Throws()
+    {
+        var configuration = CreateConfiguration("1", bindAddress: "adapter-host");
+
+        var exception = Assert.Throws<InvalidOperationException>(() => EdgeSystemHelper.GetBindAddress(configuration, _ => new[]
+        {
+            IPAddress.Parse("::1"),
+        }));
+
+        Assert.Contains("resolved to no IPv4 addresses", exception.Message, StringComparison.Ordinal);
     }
 
     /// <summary>

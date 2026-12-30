@@ -17,6 +17,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Security.Authentication;
 using System.Threading.Tasks;
@@ -153,8 +154,9 @@ public static class SystemHost
 
     private static IHostBuilder CreateHostBuilder(string[] args)
     {
-        IPAddress bindAddress = null;
         HostNameSet hostNames = null;
+        string clientFacingHost = null;
+        IPAddress bindAddress = null;
         try
         {
             bindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
@@ -168,12 +170,13 @@ public static class SystemHost
                 _systemLogger.LogWarning("Could not resolve the FQDN for {ShortName}. Using the short name for the base address and certificate name checks.", hostNames.ShortName);
             }
 
-            BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, hostNames.FQDN ?? hostNames.ShortName, Port);
+            clientFacingHost = GetClientFacingHost(bindAddress, hostNames);
+            BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, clientFacingHost, Port);
             _httpsServerCertificateRuntimeState = new HttpsServerCertificateRuntimeState(_configuration, hostNames, _systemLogger);
             _httpsServerCertificateRuntimeState.Start();
         }
         catch (Exception e)
-        {            
+        {
             throw new HostInitializationException("Critical error occurred while initializing the host.", e);
         }
 
@@ -190,7 +193,7 @@ public static class SystemHost
             })
             .ConfigureWebHostDefaults(webBuilder =>
             {
-                webBuilder.UseStartup(context => new Startup(context.Configuration, _logManager));
+                webBuilder.UseStartup(_ => new Startup(_configuration, _logManager, bindAddress, clientFacingHost));
                 webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
                 webBuilder.ConfigureLogging((logging) =>
                 {
@@ -236,5 +239,15 @@ public static class SystemHost
     private static string GetLoggingDirectoryPath(IConfigurationProvider configurationProvider)
     {
         return Path.Combine(configurationProvider.GetCommonApplicationDataDirectoryPath(), EdgeSystemConstants.LoggingDirectoryName, " ").TrimEnd();
+    }
+
+    private static string GetClientFacingHost(IPAddress bindAddress, HostNameSet hostNames)
+    {
+        if (IPAddress.IsLoopback(bindAddress) || IPAddress.Any.Equals(bindAddress))
+        {
+            return hostNames.FQDN ?? hostNames.ShortName;
+        }
+
+        return bindAddress.ToString();
     }
 }
