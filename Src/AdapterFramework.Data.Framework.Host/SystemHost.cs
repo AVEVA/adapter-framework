@@ -47,6 +47,7 @@ public static class SystemHost
     private const string DefaultServiceName = "AVEVA Adapter Framework";
     private const long MaxRequestBodySizeBytes = 64_000_000;
     private static IConfiguration _configuration;
+    private static bool _commandLineOverridesSelectionMode;
     private static string _loggingDirectoryPath;
     private static LogManager _logManager;
     private static ILogger _systemLogger;
@@ -79,22 +80,30 @@ public static class SystemHost
         BetaTimeoutDate = betaTimeoutDate;
         OmfVersion = omfVersion;
 
-        _configuration = CommandLineArgumentHelper.CreateConfiguration(
-            args,
-            out var configErrorMessage);
-        if (_configuration == null)
+        _configuration = CommandLineArgumentHelper.CreateConfiguration(args, out var configErrorMessage, out var configWarningMessage, out string applicationDataDir, out _commandLineOverridesSelectionMode);
+        if (string.IsNullOrWhiteSpace(applicationDataDir))
         {
-            Console.WriteLine(configErrorMessage);
-            return;
+            Console.WriteLine($"ApplicationDataDirectory is not configured. {configErrorMessage}");
+            throw new HostInitializationException(configErrorMessage);
         }
 
-        ApplicationDataDirectory = _configuration.GetValue<string>(ConfigurationConstants.ApplicationDataDirectoryKey);
-        MachineName = _configuration.GetValue<string>(ConfigurationConstants.DeviceNameKey) ?? SystemInformationResolver.GetMachineName();
-
+        ApplicationDataDirectory = applicationDataDir;
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
         _logManager = new LogManager(configurationProvider);
         _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
+
+        if (_configuration == null)
+        {
+            _systemLogger.LogCritical(configErrorMessage);
+            throw new HostInitializationException(configErrorMessage);
+        }
+        else if (configWarningMessage != null)
+        {
+            _systemLogger.LogWarning(configWarningMessage);
+        }
+
+        MachineName = _configuration.GetValue<string>(ConfigurationConstants.DeviceNameKey) ?? SystemInformationResolver.GetMachineName();
 
         try
         {
@@ -121,45 +130,56 @@ public static class SystemHost
         }
         catch (Exception ex) when (ex is OptionsValidationException or ApplicationSettingsException)
         {
-            Environment.ExitCode = 1;
             _systemLogger?.LogCritical(ex, "Adapter startup configuration is invalid. The adapter is shutting down.");
-            return;
+            throw new HostInitializationException(ex.Message, ex);
         }
         catch (Exception ex)
         {
-            if (ex.InnerException is AddressInUseException)
+            if (ex is HostInitializationException)
             {
-                // We don't want to restart in this case, so the exception is only logged.
-                _systemLogger?.LogCritical(ex.InnerException, "Specified port is already in use.");
-                return;
+                _systemLogger?.LogCritical(ex.InnerException, ex.Message);
+                throw new HostInitializationException(ex.Message, ex.InnerException);
             }
 
-            _systemLogger?.LogCritical(ex, "Unexpected exception occurred.");
+            if (ex.InnerException is AddressInUseException)
+            {
+                var message = "Specified port is already in use.";
+                _aspNetLogger?.LogCritical(ex.InnerException, message);
+                throw new HostInitializationException(message, ex.InnerException);
+            }
+
+            _aspNetLogger?.LogCritical(ex, "Unexpected exception occurred.");
             throw;
         }
     }
 
     private static IHostBuilder CreateHostBuilder(string[] args)
     {
-
-        Port = EdgeSystemHelper.GetPortNumber(_configuration);
-        HostHelper.TryResolveHostNameWindows(_systemLogger, out string hostName);
-
-        // If bind address is not set and authentication mode is None, default to loopback address
-        var authMode = _configuration.GetValue<string>(ConfigurationConstants.AuthModeKey);
-        ConfigurationConstants.AuthModeEnum? authModeEnum =
-            Enum.TryParse(authMode, true, out ConfigurationConstants.AuthModeEnum parsed) ? parsed : null;
-        if ((authModeEnum is null || authModeEnum == ConfigurationConstants.AuthModeEnum.None) &&
-            string.IsNullOrWhiteSpace(_configuration[ConfigurationConstants.ApplicationBindAddressKey]))
+        try
         {
-            _configuration[ConfigurationConstants.ApplicationBindAddressKey] = ConfigurationConstants.LoopbackBindAddr;
-        }
+            Port = EdgeSystemHelper.GetPortNumber(_configuration);
+            HostHelper.TryResolveHostNameWindows(_systemLogger, out string hostName);
 
-        // Base address is 127.0.0.1 if loopback and hostname if available and non-loopback or wildcard (ex. 0.0.0.0) for accessibility
-        var bindAddr = EdgeSystemHelper.GetBindAddress(_configuration);
-        var baseAddr = (HostHelper.IsValidHostName(hostName) && !HostHelper.IsLoopback(bindAddr)) ? hostName : ConfigurationConstants.LoopbackBindAddr;
-        MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
-        BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, baseAddr, Port);
+            // If bind address is not set and authentication mode is None, default to loopback address
+            var authMode = _configuration.GetValue<string>(ConfigurationConstants.AuthModeKey);
+            ConfigurationConstants.AuthModeEnum? authModeEnum =
+                Enum.TryParse(authMode, true, out ConfigurationConstants.AuthModeEnum parsed) ? parsed : null;
+            if ((authModeEnum is null || authModeEnum == ConfigurationConstants.AuthModeEnum.None) &&
+                string.IsNullOrWhiteSpace(_configuration[ConfigurationConstants.ApplicationBindAddressKey]))
+            {
+                _configuration[ConfigurationConstants.ApplicationBindAddressKey] = ConfigurationConstants.LoopbackBindAddr;
+            }
+
+            // Base address is 127.0.0.1 if loopback and hostname if available and non-loopback or wildcard (ex. 0.0.0.0) for accessibility
+            var bindAddr = EdgeSystemHelper.GetBindAddress(_configuration);
+            var baseAddr = (HostHelper.IsValidHostName(hostName) && !HostHelper.IsLoopback(bindAddr)) ? hostName : ConfigurationConstants.LoopbackBindAddr;
+            MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
+            BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, baseAddr, Port);
+        }
+        catch (Exception ex)
+        {
+            throw new HostInitializationException("Critical error occurred while initializing the host.", ex);
+        }
 
         return Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
             .ConfigureServices((_, services) =>

@@ -194,17 +194,17 @@ public class Startup
                 // Read Kerberos settings from appsettings and startup arguments
                 var accessAdapterSection = _appSettingsConfiguration.GetSection(AccessAdapterAuthorizationOptions.SectionName);
 
-                // Add singletons for startup validation and authorization
-                services.AddSingleton<IValidateOptions<AccessAdapterAuthorizationOptions>,
-                    KerberosOptionsStartupValidator>();
+                // Validate before component discovery so invalid settings fail startup before any components are loaded
+                var accessAdapterOptions = ValidateKerberosOptions(edgeSystemLogger, accessAdapterSection);
+
                 services.AddSingleton<IGroupMembershipEvaluator, WindowsGroupMembershipEvaluator>();
                 services.AddSingleton<
                     IAuthorizationHandler,
                     AccessAdapterAuthorizationHandler>();
 
-                services.AddOptions<AccessAdapterAuthorizationOptions>()
-                    .Configure(options => BindAccessAdapterOptions(options, accessAdapterSection))
-                    .ValidateOnStart();
+                // Register the validated instance rather than binding lazily, so later edits to appsettings
+                // cannot take effect without validation; these settings apply on restart only.
+                services.AddSingleton(Options.Create(accessAdapterOptions));
 
                 accessAdapterPolicy = CreateAccessAdapterPolicy();
                 _authenticationEnabled = true;
@@ -355,6 +355,25 @@ public class Startup
         return parsedSuccessfully && Enum.IsDefined(parsed)
             ? parsed
             : null;
+    }
+
+    private AccessAdapterAuthorizationOptions ValidateKerberosOptions(ILogger systemLogger, IConfigurationSection accessAdapterSection)
+    {
+        var options = new AccessAdapterAuthorizationOptions();
+        BindAccessAdapterOptions(options, accessAdapterSection);
+
+        IValidateOptions<AccessAdapterAuthorizationOptions> validator =
+            new KerberosOptionsStartupValidator(systemLogger, _appSettingsConfiguration);
+        var result = validator.Validate(Options.DefaultName, options);
+        if (result.Failed)
+        {
+            throw new OptionsValidationException(
+                Options.DefaultName,
+                typeof(AccessAdapterAuthorizationOptions),
+                result.Failures);
+        }
+
+        return options;
     }
 
     private static void BindAccessAdapterOptions(AccessAdapterAuthorizationOptions options, IConfigurationSection accessAdapterSection)

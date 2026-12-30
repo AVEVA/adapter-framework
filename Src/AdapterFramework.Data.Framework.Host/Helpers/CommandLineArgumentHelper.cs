@@ -16,6 +16,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using Microsoft.Extensions.Configuration;
 using AdapterFramework.Data.Framework.Host.Configuration;
 
@@ -23,11 +24,11 @@ namespace AdapterFramework.Data.Framework.Host.Helpers;
 
 internal class CommandLineArgumentHelper
 {
-    internal static IConfiguration CreateConfiguration(
-        string[] arguments,
-        out string errorMessage)
+    internal static IConfiguration CreateConfiguration(string[] arguments, out string errorMessage, out string warningMessage, out string applicationDataDir, out bool commandLineOverridesSelectionMode)
     {
-        var configurationValueOverride = new Dictionary<string, string>();
+        warningMessage = null;
+        applicationDataDir = null;
+        commandLineOverridesSelectionMode = false;
         var configurationBuilder = new ConfigurationBuilder();
         var baseDirectoryName = Path.GetDirectoryName(AppContext.BaseDirectory);
         if (string.IsNullOrWhiteSpace(baseDirectoryName))
@@ -39,81 +40,49 @@ internal class CommandLineArgumentHelper
         configurationBuilder.SetBasePath(baseDirectoryName);
         configurationBuilder.AddJsonFile(GetAppSettingsFileName(arguments), optional: false, reloadOnChange: false);
 
-        var kerberosArgumentMappings = new[]
-            {
-                (ConfigurationConstants.KerberosLocalGroupParameter, ConfigurationConstants.KerberosLocalGroupNameKey),
-                (ConfigurationConstants.KerberosLocalGroupSidParameter, ConfigurationConstants.KerberosLocalGroupSidKey),
-            };
-
-
-        foreach (var argument in arguments)
+        using (var jsonConfig = (ConfigurationRoot)configurationBuilder.Build())
         {
-            if (argument.Contains(ConfigurationConstants.ApplicationDataDirectoryParameter, StringComparison.InvariantCultureIgnoreCase))
-            {
-                if (!TryGetStringArgumentValue(argument, ConfigurationConstants.ApplicationDataDirectoryParameter, out var applicationDataDirectory, out errorMessage))
-                {
-                    return null;
-                }
-
-                configurationValueOverride[ConfigurationConstants.ApplicationDataDirectoryKey] = applicationDataDirectory;
-            }
-
-            if (argument.Contains(ConfigurationConstants.ApplicationPortParameter, StringComparison.InvariantCultureIgnoreCase))
-            {
-                var applicationPortString = argument[ConfigurationConstants.ApplicationPortParameter.Length..].Trim();
-                if (!int.TryParse(applicationPortString, out var applicationPort) ||
-                    applicationPort < ConfigurationConstants.MinPortNumber ||
-                    applicationPort > ConfigurationConstants.MaxPortNumber)
-                {
-                    errorMessage = $"Invalid value \"{applicationPortString}\" provided for startup argument {ConfigurationConstants.ApplicationPortParameter}.";
-                    return null;
-                }
-
-                configurationValueOverride[ConfigurationConstants.ApplicationPortKey] = applicationPortString;
-            }
-
-            if (argument.Contains(ConfigurationConstants.DeviceNameParameter, StringComparison.InvariantCultureIgnoreCase))
-            {
-                if (!TryGetStringArgumentValue(argument, ConfigurationConstants.DeviceNameParameter, out var deviceName, out errorMessage))
-                {
-                    return null;
-                }
-
-                configurationValueOverride[ConfigurationConstants.DeviceNameKey] = deviceName;
-            }
-
-            foreach (var (parameter, configurationKey) in kerberosArgumentMappings)
-            {
-                if (!argument.StartsWith(parameter, StringComparison.InvariantCultureIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (!TryGetStringArgumentValue(argument, parameter, out var value, out errorMessage))
-                {
-                    return null;
-                }
-
-                configurationValueOverride[configurationKey] = value;
-                break;
-            }
-        }
-        configurationBuilder.AddInMemoryCollection(configurationValueOverride);
-        errorMessage = null;
-        return configurationBuilder.Build();
-    }
-
-    private static bool TryGetStringArgumentValue(string inputArgument, string argumentName, out string argumentValue, out string errorMessage)
-    {
-        errorMessage = null;
-        argumentValue = inputArgument[argumentName.Length..].Trim();
-        if (string.IsNullOrWhiteSpace(argumentValue))
-        {
-            errorMessage = $"Invalid input provided for startup argument {argumentName}.";
-            return false;
+            applicationDataDir = jsonConfig[ConfigurationConstants.ApplicationDataDirectoryKey];
         }
 
-        return true;
+        var configurationValueOverride = new Dictionary<string, string>();
+        string applicationDataDirArgument = arguments.LastOrDefault(arg => arg.StartsWith(ConfigurationConstants.ApplicationDataDirectoryParameter, StringComparison.InvariantCultureIgnoreCase));
+
+        if (applicationDataDirArgument != null)
+        {
+            if (!StartupArgumentsParser.TryGetStringArgumentValue(applicationDataDirArgument, ConfigurationConstants.ApplicationDataDirectoryParameter, out var applicationDataDirectory, out errorMessage))
+            {
+                return null;
+            }
+
+            configurationValueOverride[ConfigurationConstants.ApplicationDataDirectoryKey] = applicationDataDirectory;
+            applicationDataDir = applicationDataDirectory;
+        }
+
+        if (!StartupArgumentsParser.Parse(arguments, configurationValueOverride, out errorMessage, out warningMessage, out commandLineOverridesSelectionMode))
+        {
+            return null;
+        }
+
+        configurationBuilder.Add(new StartupArgumentConfigurationSource(configurationValueOverride));
+        var configuration = configurationBuilder.Build();
+
+        // Check whether Kerberos arguments are provided with a non-Kerberos authentication mode
+        var authMode = configuration[ConfigurationConstants.AuthModeKey]?.Trim();
+        if (!string.Equals(authMode, nameof(ConfigurationConstants.AuthModeEnum.Kerberos), StringComparison.OrdinalIgnoreCase))
+        {
+            var (parameter, _) = StartupArgumentsParser.KerberosArgumentMappings
+                .FirstOrDefault(mapping => configurationValueOverride.ContainsKey(mapping.ConfigurationKey));
+            if (parameter != null)
+            {
+                var effectiveMode = string.IsNullOrEmpty(authMode) ? nameof(ConfigurationConstants.AuthModeEnum.None) : authMode;
+                errorMessage = $"Startup argument {parameter.TrimEnd(':')} requires authentication mode Kerberos. The current mode is {effectiveMode}.";
+                return null;
+            }
+        }
+
+        errorMessage = null;
+        return configuration;
     }
 
     private static string GetAppSettingsFileName(string[] arguments)
@@ -122,7 +91,7 @@ internal class CommandLineArgumentHelper
 
         foreach (var argument in arguments)
         {
-            if (argument.Contains(ConfigurationConstants.InstanceParameter, StringComparison.InvariantCultureIgnoreCase))
+            if (argument.StartsWith(ConfigurationConstants.InstanceParameter, StringComparison.InvariantCultureIgnoreCase))
             {
                 var instanceId = argument[ConfigurationConstants.InstanceParameter.Length..].TrimEnd();
                 if (!instanceId.Equals(ConfigurationConstants.DefaultInstanceId, StringComparison.InvariantCultureIgnoreCase))
@@ -135,5 +104,10 @@ internal class CommandLineArgumentHelper
         }
 
         return appSettingsFile;
+    }
+
+    internal static IConfiguration CreateConfiguration(string[] arguments, out string errorMessage)
+    {
+        return CreateConfiguration(arguments, out errorMessage, out _, out _, out _);
     }
 }

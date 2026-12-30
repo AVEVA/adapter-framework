@@ -34,6 +34,7 @@ internal static class ConfigurationConstants
     internal const string ApplicationPortParameter = "--port:";
     internal const string DeviceNameParameter = "--devicename:";
     internal const string InstanceParameter = "--instance:";
+    internal const string AuthModeParameter = "--authmode:";
     internal const string KerberosLocalGroupParameter = "--kerberoslocalgroup:";
     internal const string KerberosLocalGroupSidParameter = "--kerberoslocalgroupsid:";
     internal const string BaseUri = "http://{0}:{1}";
@@ -44,7 +45,6 @@ internal static class ConfigurationConstants
     internal enum AuthModeEnum
     {
         Kerberos,
-        Bearer,
         None
     }
 }
