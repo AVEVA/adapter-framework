@@ -27,6 +27,11 @@ public static class ApplicationBuilderExtensions
     public static IApplicationBuilder UseHstsMiddleware(this IApplicationBuilder app, HstsSettings hstsSettings) =>
         hstsSettings is { Enabled: true } ? app.UseHsts() : app;
 
+    internal static IApplicationBuilder UseRequestAuditMiddleware(this IApplicationBuilder app)
+    {
+        return app.UseMiddleware<RequestAuditMiddleware>();
+    }
+
     public static IApplicationBuilder UseRequestMetricsMiddleware(this IApplicationBuilder app)
     {
         return app.UseMiddleware<RequestMetricsMiddleware>();

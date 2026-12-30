@@ -17,7 +17,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using AdapterFramework.Data.Framework.Host.SystemMiddleware;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Logging;
 
 namespace AdapterFramework.Data.Framework.Host.Authentication;
@@ -63,7 +66,33 @@ internal sealed class AccessAdapterAuthorizationHandler
                 "Access denied: authenticated user {UserName} ({AuthenticationType}) is not a member of the configured adapter authorization group.",
                 identity.Name,
                 identity.AuthenticationType);
+            RecordDenialReason(context.Resource);
         }
         return Task.CompletedTask;
+    }
+
+    private void RecordDenialReason(object resource)
+    {
+        var httpContext = resource switch
+        {
+            HttpContext context => context,
+            AuthorizationFilterContext filterContext => filterContext.HttpContext,
+            _ => null,
+        };
+        var auditFeature = httpContext?.Features.Get<IRequestAuditFeature>();
+        if (auditFeature != null)
+        {
+            var reason = string.Join(
+                "; ",
+                _groupMembershipEvaluators
+                    .Select(evaluator => evaluator.DenialReason)
+                    .Where(value => !string.IsNullOrEmpty(value)));
+
+            // Leave the reason unset when no evaluator supplies one, so the audit record uses its default.
+            if (reason.Length > 0)
+            {
+                auditFeature.Reason = reason;
+            }
+        }
     }
 }

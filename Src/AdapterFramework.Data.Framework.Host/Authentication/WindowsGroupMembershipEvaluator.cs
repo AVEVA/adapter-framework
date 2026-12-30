@@ -30,6 +30,15 @@ internal sealed class WindowsGroupMembershipEvaluator : IGroupMembershipEvaluato
         _options = options;
     }
 
+    public string DenialReason
+    {
+        get
+        {
+            var localGroup = _options.Value.Kerberos.LocalGroup;
+            return $"not a member of local group '{localGroup.Name}' ({localGroup.Sid})";
+        }
+    }
+
     public bool IsMember(ClaimsPrincipal principal)
     {
         if (!OperatingSystem.IsWindows() ||
