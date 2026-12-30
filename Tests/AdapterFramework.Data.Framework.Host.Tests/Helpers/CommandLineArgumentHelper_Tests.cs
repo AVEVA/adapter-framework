@@ -38,7 +38,16 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     private const string TestBindAddress = "0.0.0.0";
 
     private readonly TextWriter _defaultTextWriter;
+    private readonly string _instanceId = Guid.NewGuid().ToString("N");
     private bool _disposed;
+
+    private string AppSettingsFilePath => Path.Combine(AppContext.BaseDirectory, $"appsettings.{_instanceId}.json");
+
+    private IConfiguration CreateInstanceConfiguration(string[] arguments, out string error) =>
+        CommandLineArgumentHelper.CreateConfiguration([$"--instance:{_instanceId}", .. arguments], out error);
+
+    private IConfiguration CreateInstanceConfiguration(string[] arguments, out string error, out string warning, out string dataDirectory, out bool certificateSelectionOverridden) =>
+        CommandLineArgumentHelper.CreateConfiguration([$"--instance:{_instanceId}", .. arguments], out error, out warning, out dataDirectory, out certificateSelectionOverridden);
 
     public CommandLineArgumentHelper_Tests()
     {
@@ -62,7 +71,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [InlineData(TestAppDataDirectory, "65535", "  ")]
     internal void CreateConfiguration_InvalidArguments_Test(string dataDirectoryArgument, string portArgument, string machineNameArgument)
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var portFromFile = "4567";
@@ -75,7 +84,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             argumentList.Add($"{AppDataDirectoryKeyword}{dataDirectoryArgument}");
             argumentList.Add($"{PortKeyword}{portArgument}");
             argumentList.Add($"{DeviceNameKeyword}{machineNameArgument}");
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _, out var _);
+            var config = CreateInstanceConfiguration([.. argumentList], out var error);
             Assert.NotEmpty(error);
             Assert.Null(config);
         }
@@ -131,7 +140,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
         string storeNameArgument,
         string validationModeArgument = null)
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var portFromFile = "4567";
@@ -172,7 +181,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(validationModeArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error, out var _, out var _, out var _);
+            var config = CreateInstanceConfiguration([.. argumentList], out var error);
             Assert.NotEmpty(error);
             Assert.Null(config);
         }
@@ -200,7 +209,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
         string hstsIncludeSubdomainsArgument, 
         string hstsPreloadArgument)
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var portFromFile = "4567";
@@ -231,7 +240,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(hstsPreloadArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _, out var _);    
+            var config = CreateInstanceConfiguration([.. argumentList], out var error);
             Assert.NotEmpty(error);
             Assert.Null(config);
         }
@@ -326,7 +335,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [InlineData(null, "--httpscertstorename:my")]
     public void CreateConfiguration_StoreLocationOrStoreNameWithoutThumbprint_Warning(string storeLocation, string storeName)
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var portFromFile = "4567";
@@ -346,7 +355,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(storeName);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var warning, out var _, out var _);
+            var config = CreateInstanceConfiguration([.. argumentList], out var error, out var warning, out _, out _);
+            using var configurationLifetime = config as IDisposable;
             Assert.Null(error);
             Assert.NotNull(warning);
             Assert.NotNull(config);
@@ -368,7 +378,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [InlineData(null, null, TestMachineName)]
     internal void CreateConfiguration_ValidArguments_Test(string dataDirectoryArgument, string portArgument, string machineNameArgument)
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var portFromFile = "4567";
@@ -393,7 +403,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add($"{DeviceNameKeyword.ToUpperInvariant()}{machineNameArgument}");
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _, out var _);
+            var config = CreateInstanceConfiguration([.. argumentList], out var error);
+            using var configurationLifetime = config as IDisposable;
             Assert.Null(error);
             Assert.NotNull(config);
 
@@ -430,7 +441,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [Fact]
     internal void CreateConfiguration_SecurityOverrides_CliPrecedenceAndFileNotPersisted_Test()
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var originalAppSettingsFileContent =
@@ -457,7 +468,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 $"{ApiAllowedHostsKeyword}{cliHosts}",
             };
 
-            var config = CommandLineArgumentHelper.CreateConfiguration(arguments, out var error);
+            var config = CreateInstanceConfiguration(arguments, out var error);
+            using var configurationLifetime = config as IDisposable;
 
             Assert.Null(error);
             Assert.NotNull(config);
@@ -481,7 +493,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [InlineData("--apiallowedhosts:not-json")]
     internal void CreateConfiguration_InvalidJsonArrayOverrides_ReturnError(string argument)
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var appSettingsFileContent =
@@ -494,7 +506,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
 
             File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
 
-            var config = CommandLineArgumentHelper.CreateConfiguration(new[] { argument }, out var error);
+            var config = CreateInstanceConfiguration([argument], out var error);
 
             Assert.NotNull(error);
             Assert.Null(config);
@@ -511,7 +523,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [Fact]
     internal void CreateConfiguration_CorsAllowedOriginsOverride_Test()
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var appSettingsFileContent =
@@ -525,7 +537,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
 
             var arguments = new[] { $"{CorsAllowedOriginsKeyword}[\"https://ui.example.com\",\"https://ops.example.com\"]" };
-            var config = CommandLineArgumentHelper.CreateConfiguration(arguments, out var error);
+            var config = CreateInstanceConfiguration(arguments, out var error);
+            using var configurationLifetime = config as IDisposable;
 
             Assert.Null(error);
             Assert.NotNull(config);
@@ -543,7 +556,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [Fact]
     internal void CreateConfiguration_ApiAllowedHostsOverride_Test()
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var appSettingsFileContent =
@@ -557,7 +570,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
 
             var arguments = new[] { $"{ApiAllowedHostsKeyword}[\"localhost\",\"127.0.0.1\"]" };
-            var config = CommandLineArgumentHelper.CreateConfiguration(arguments, out var error);
+            var config = CreateInstanceConfiguration(arguments, out var error);
+            using var configurationLifetime = config as IDisposable;
 
             Assert.Null(error);
             Assert.NotNull(config);
@@ -575,7 +589,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [Fact]
     internal void CreateConfiguration_SecurityCspOverride_Test()
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var appSettingsFileContent =
@@ -590,7 +604,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
 
             const string csp = "default-src 'none'; frame-ancestors 'none'";
             var arguments = new[] { $"{SecurityCspKeyword}{csp}" };
-            var config = CommandLineArgumentHelper.CreateConfiguration(arguments, out var error);
+            var config = CreateInstanceConfiguration(arguments, out var error);
+            using var configurationLifetime = config as IDisposable;
 
             Assert.Null(error);
             Assert.NotNull(config);
@@ -608,7 +623,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [Fact]
     internal void CreateConfiguration_InvalidBindAddressArgument_IsPreservedForCentralValidation_Test()
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var appSettingsFileContent =
@@ -626,7 +641,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 $"{BindAddressKeyword}invalid-address",
             };
 
-            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error);
+            var config = CreateInstanceConfiguration([.. argumentList], out var error);
+            using var configurationLifetime = config as IDisposable;
 
             Assert.Null(error);
             Assert.NotNull(config);
@@ -644,7 +660,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [Fact]
     internal void CreateConfiguration_ValidBindAddressArgument_Test()
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var appSettingsFileContent =
@@ -662,7 +678,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 $"{BindAddressKeyword}{TestBindAddress}",
             };
 
-            var config = CommandLineArgumentHelper.CreateConfiguration(argumentList.ToArray(), out var error);
+            var config = CreateInstanceConfiguration([.. argumentList], out var error);
+            using var configurationLifetime = config as IDisposable;
 
             Assert.Null(error);
             Assert.NotNull(config);
@@ -680,7 +697,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [Fact]
     internal void CreateConfiguration_BindAddressFromJson_UsedWhenCliMissing_Test()
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var appSettingsFileContent =
@@ -694,7 +711,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
 
             File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
 
-            var config = CommandLineArgumentHelper.CreateConfiguration(Array.Empty<string>(), out var error);
+            var config = CreateInstanceConfiguration([], out var error);
+            using var configurationLifetime = config as IDisposable;
 
             Assert.Null(error);
             Assert.NotNull(config);
@@ -712,7 +730,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [Fact]
     internal void CreateConfiguration_BindAddressCliOverridesJson_Test()
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var appSettingsFileContent =
@@ -727,7 +745,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
             File.WriteAllText(appSettingsFilePath, appSettingsFileContent);
 
             var arguments = new[] { $"{BindAddressKeyword}127.0.0.1" };
-            var config = CommandLineArgumentHelper.CreateConfiguration(arguments, out var error);
+            var config = CreateInstanceConfiguration(arguments, out var error);
+            using var configurationLifetime = config as IDisposable;
 
             Assert.Null(error);
             Assert.NotNull(config);
@@ -767,7 +786,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     string storeNameArgument,
     string validationModeArgument = null)
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+    var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var portFromFile = "4567";
@@ -808,7 +827,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(validationModeArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _, out var _);
+            var config = CreateInstanceConfiguration([.. argumentList], out var error);
+            using var configurationLifetime = config as IDisposable;
             Assert.Null(error);
             Assert.NotNull(config);
 
@@ -865,7 +885,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
         string hstsIncludeSubdomainsArgument, 
         string hstsPreloadArgument)
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var appSettingsFilePath = AppSettingsFilePath;
         try
         {
             var portFromFile = "4567";
@@ -895,7 +915,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
                 argumentList.Add(hstsPreloadArgument);
             }
 
-            var config = CommandLineArgumentHelper.CreateConfiguration([.. argumentList], out var error, out var _, out var _, out var _);
+            var config = CreateInstanceConfiguration([.. argumentList], out var error);
+            using var configurationLifetime = config as IDisposable;
             Assert.Null(error);
             Assert.NotNull(config);
 
@@ -1073,6 +1094,50 @@ public class CommandLineArgumentHelper_Tests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("--authmode")]
+    [InlineData("--authmode=Kerberos")]
+    [InlineData("--authmode:  ")]
+    [InlineData("--authmode:Unknown")]
+    [InlineData("--authmode:0")]
+    [InlineData("--authmode:Kerberos, None")]
+    public void Parse_InvalidAuthModeArgument_ReturnsError(string argument)
+    {
+        var overrides = new Dictionary<string, string>();
+
+        Assert.False(StartupArgumentsParser.Parse([argument], overrides, out var error, out _, out _));
+        Assert.Contains("--authmode", error, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(ConfigurationConstants.AuthModeKey, overrides.Keys);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("Kerberos", "Kerberos", "--kerberoslocalgroup:Override")]
+    [InlineData("Kerberos", "None", "--AUTHMODE: none ")]
+    [InlineData("None", "Kerberos", "--kerberoslocalgroup:Override", "--authmode:kerberos")]
+    [InlineData("Kerberos", "Kerberos", "--authmode:None", "--authmode:Kerberos", "--kerberoslocalgroupsid:S-1-5-21-123")]
+    internal void CreateConfiguration_CompatibleAuthMode_UsesEffectiveMode(string fileMode, string expectedMode, params string[] arguments)
+    {
+        var configuration = CreateAuthConfiguration(fileMode, arguments, out var error);
+
+        Assert.Null(error);
+        Assert.Equal(expectedMode, configuration[ConfigurationConstants.AuthModeKey]);
+    }
+
+    [Theory]
+    [InlineData("Kerberos", "--kerberoslocalgroup", "--authmode:None", "--kerberoslocalgroup:Override")]
+    [InlineData("Kerberos", "--kerberoslocalgroupsid", "--kerberoslocalgroupsid:S-1-5-21-123", "--authmode:None")]
+    [InlineData(null, "--kerberoslocalgroup", "--kerberoslocalgroup:Override")]
+    [InlineData("None", "--kerberoslocalgroupsid", "--kerberoslocalgroupsid:S-1-5-21-123")]
+    internal void CreateConfiguration_KerberosArgumentWithOtherAuthMode_ReturnsError(string fileMode, string expectedArgument, params string[] arguments)
+    {
+        var configuration = CreateAuthConfiguration(fileMode, arguments, out var error);
+
+        Assert.Null(configuration);
+        Assert.Contains(expectedArgument, error, StringComparison.Ordinal);
+        Assert.Contains("requires authentication mode Kerberos", error, StringComparison.Ordinal);
+    }
+
     protected virtual void Dispose(bool disposing)
     {
         if (_disposed)
@@ -1086,6 +1151,26 @@ public class CommandLineArgumentHelper_Tests : IDisposable
         }
 
         _disposed = true;
+    }
+
+    private static IConfiguration CreateAuthConfiguration(string fileMode, string[] arguments, out string error)
+    {
+        var instanceId = Guid.NewGuid().ToString("N");
+        var appSettingsFilePath = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instanceId}.json");
+        var authentication = fileMode == null ? string.Empty : $"\"Authentication\":{{\"Mode\":\"{fileMode}\"}}";
+        try
+        {
+            File.WriteAllText(appSettingsFilePath, $"{{\"ApplicationSettings\":{{{authentication}}}}}");
+            using var configuration = CommandLineArgumentHelper.CreateConfiguration(
+                [$"--instance:{instanceId}", .. arguments], out error) as ConfigurationRoot;
+            return configuration == null
+                ? null
+                : new ConfigurationBuilder().AddInMemoryCollection(configuration.AsEnumerable()).Build();
+        }
+        finally
+        {
+            File.Delete(appSettingsFilePath);
+        }
     }
 
     private static string CreateAppSettingsContent(string port, string dataDirectory)

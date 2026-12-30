@@ -37,7 +37,7 @@ public class KerberosOptionsValidator_Tests
     private const string FileGroupName = "File Group";
     private const string FileGroupSid = "S-1-1-0";
     private const string FileGroupAppSettingsContent =
-        "{\"ApplicationSettings\":{\"Authorization\":{\"AccessAdapter\":{\"Kerberos\":{" +
+        "{\"ApplicationSettings\":{\"Authentication\":{\"Mode\":\"Kerberos\"},\"Authorization\":{\"AccessAdapter\":{\"Kerberos\":{" +
         "\"LocalGroup\":{\"Name\":\"" + FileGroupName + "\",\"Sid\":\"" + FileGroupSid + "\"}}}}}}";
     private const string AppSettingsSource = ConfigurationConstants.DefaultAppSettingsFileName;
     private static readonly string NameArgumentSource = $"startup argument {KerberosLocalGroupParameter.TrimEnd(':')}";

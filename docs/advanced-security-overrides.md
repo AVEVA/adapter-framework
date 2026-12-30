@@ -31,5 +31,6 @@ Examples:
 
 - Startup arguments override values in `appsettings.json`/`appsettings.<instance>.json`.
 - Overrides are applied through in-memory configuration and remain active for the running process only (until the next restart).
+- `--kerberoslocalgroup` and `--kerberoslocalgroupsid` require the effective authentication mode to be `Kerberos`, whether set in the file or by `--authmode`.
 - Invalid array payloads for `--corsallowedorigins` or `--apiallowedhosts` fail startup argument parsing.
 - Allowlist entries are validated at startup and invalid entries fail host initialization with an explicit setting name and offending value.

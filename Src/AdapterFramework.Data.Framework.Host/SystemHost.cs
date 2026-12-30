@@ -180,7 +180,7 @@ public static class SystemHost
             // If bind address is not set and authentication mode is None, default to loopback address
             var authMode = _configuration.GetValue<string>(ConfigurationConstants.AuthModeKey);
             ConfigurationConstants.AuthModeEnum? authModeEnum =
-                Enum.TryParse(authMode, true, out ConfigurationConstants.AuthModeEnum parsed) ? parsed : null;
+                StartupArgumentsParser.TryParseAuthModeName(authMode?.Trim(), out var parsed) ? parsed : null;
             if ((authModeEnum is null || authModeEnum == ConfigurationConstants.AuthModeEnum.None) &&
                 string.IsNullOrWhiteSpace(_configuration[ConfigurationConstants.ApplicationBindAddressKey]))
             {

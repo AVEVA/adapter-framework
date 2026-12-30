@@ -32,6 +32,14 @@ internal class StartupArgumentsParser
         (ConfigurationConstants.ApiAllowedHostsParameter, ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey, true),
     };
 
+    internal static readonly (string Parameter, string ConfigurationKey)[] KerberosArgumentMappings =
+    [
+        (ConfigurationConstants.KerberosLocalGroupParameter, ConfigurationConstants.KerberosLocalGroupNameKey),
+        (ConfigurationConstants.KerberosLocalGroupSidParameter, ConfigurationConstants.KerberosLocalGroupSidKey),
+    ];
+
+    private static readonly string AuthModeArgument = ConfigurationConstants.AuthModeParameter.TrimEnd(':');
+
     public static bool Parse(string[] arguments, Dictionary<string, string> configurationValueOverride, out string errorMessage, out string warningMessage, out bool commandLineOverridesSelectionMode)
     {
         errorMessage = null;
@@ -48,26 +56,26 @@ internal class StartupArgumentsParser
 
         foreach (var argument in arguments)
         {
-            if (argument.Equals(ConfigurationConstants.AuthModeParameter.TrimEnd(':'), StringComparison.OrdinalIgnoreCase) ||
-                argument.StartsWith(ConfigurationConstants.AuthModeParameter, StringComparison.OrdinalIgnoreCase))
+            if (argument.StartsWith(AuthModeArgument, StringComparison.OrdinalIgnoreCase))
             {
-                var mode = argument.Length >= ConfigurationConstants.AuthModeParameter.Length
-                    ? argument[ConfigurationConstants.AuthModeParameter.Length..].Trim()
-                    : string.Empty;
-                if (mode.Equals(nameof(ConfigurationConstants.AuthModeEnum.Kerberos), StringComparison.OrdinalIgnoreCase))
+                if (!argument.StartsWith(ConfigurationConstants.AuthModeParameter, StringComparison.OrdinalIgnoreCase))
                 {
-                    configurationValueOverride[ConfigurationConstants.AuthModeKey] = nameof(ConfigurationConstants.AuthModeEnum.Kerberos);
-                }
-                else if (mode.Equals(nameof(ConfigurationConstants.AuthModeEnum.None), StringComparison.OrdinalIgnoreCase))
-                {
-                    configurationValueOverride[ConfigurationConstants.AuthModeKey] = nameof(ConfigurationConstants.AuthModeEnum.None);
-                }
-                else
-                {
-                    errorMessage = "Startup argument --authmode requires Kerberos or None. Bearer is not supported.";
+                    errorMessage = $"Invalid input provided for startup argument {AuthModeArgument}. Expected {ConfigurationConstants.AuthModeParameter}<mode>.";
                     return false;
                 }
 
+                if (!TryGetStringArgumentValue(argument, ConfigurationConstants.AuthModeParameter, out var value, out errorMessage))
+                {
+                    return false;
+                }
+
+                if (!TryParseAuthModeName(value, out var mode))
+                {
+                    errorMessage = $"Invalid value for startup argument {AuthModeArgument}. Use one of: {string.Join(", ", Enum.GetNames<ConfigurationConstants.AuthModeEnum>())}.";
+                    return false;
+                }
+
+                configurationValueOverride[ConfigurationConstants.AuthModeKey] = mode.ToString();
                 continue;
             }
 
@@ -99,29 +107,26 @@ internal class StartupArgumentsParser
                 break;
             }
 
-            if (argument.Equals(ConfigurationConstants.KerberosLocalGroupParameter.TrimEnd(':'), StringComparison.OrdinalIgnoreCase) ||
-                argument.Equals(ConfigurationConstants.KerberosLocalGroupSidParameter.TrimEnd(':'), StringComparison.OrdinalIgnoreCase))
+            foreach (var (parameter, configurationKey) in KerberosArgumentMappings)
             {
-                errorMessage = $"Invalid input provided for startup argument {argument}. Expected {argument}:<value>.";
-                return false;
-            }
+                if (argument.Equals(parameter.TrimEnd(':'), StringComparison.OrdinalIgnoreCase))
+                {
+                    errorMessage = $"Invalid input provided for startup argument {argument}. Expected {parameter}<value>.";
+                    return false;
+                }
 
-            var kerberosParameter = argument.StartsWith(ConfigurationConstants.KerberosLocalGroupParameter, StringComparison.InvariantCultureIgnoreCase)
-                ? ConfigurationConstants.KerberosLocalGroupParameter
-                : argument.StartsWith(ConfigurationConstants.KerberosLocalGroupSidParameter, StringComparison.InvariantCultureIgnoreCase)
-                    ? ConfigurationConstants.KerberosLocalGroupSidParameter
-                    : null;
-            if (kerberosParameter != null)
-            {
-                if (!TryGetStringArgumentValue(argument, kerberosParameter, out var groupValue, out errorMessage))
+                if (!argument.StartsWith(parameter, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!TryGetStringArgumentValue(argument, parameter, out var groupValue, out errorMessage))
                 {
                     return false;
                 }
 
-                var configurationKey = kerberosParameter == ConfigurationConstants.KerberosLocalGroupParameter
-                    ? ConfigurationConstants.KerberosLocalGroupNameKey
-                    : ConfigurationConstants.KerberosLocalGroupSidKey;
                 configurationValueOverride[configurationKey] = groupValue;
+                break;
             }
 
             if (argument.StartsWith(ConfigurationConstants.ApplicationPortParameter, StringComparison.InvariantCultureIgnoreCase))
@@ -391,5 +396,12 @@ internal class StartupArgumentsParser
         }
 
         return true;
+    }
+
+    internal static bool TryParseAuthModeName(string value, out ConfigurationConstants.AuthModeEnum mode)
+    {
+        return Enum.TryParse(value, ignoreCase: true, out mode) &&
+            Enum.IsDefined(mode) &&
+            string.Equals(value, mode.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 }

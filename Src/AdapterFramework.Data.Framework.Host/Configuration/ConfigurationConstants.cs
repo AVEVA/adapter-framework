@@ -81,7 +81,6 @@ internal static class ConfigurationConstants
     internal enum AuthModeEnum
     {
         Kerberos,
-        Bearer,
         None
     }
 }

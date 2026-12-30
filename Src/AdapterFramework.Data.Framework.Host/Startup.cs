@@ -275,7 +275,7 @@ public class Startup
                 }
                 break;
             default:
-                throw new ApplicationSettingsException($"Unsupported value '{authenticationMode}' for '{ConfigurationConstants.AuthModeKey}'. Supported values: {ConfigurationConstants.AuthModeEnum.Kerberos}.");
+                throw new ApplicationSettingsException($"Unsupported value '{authenticationMode}' for '{ConfigurationConstants.AuthModeKey}'. Supported values: {string.Join(", ", Enum.GetNames<ConfigurationConstants.AuthModeEnum>())}.");
         }
 
         // Add System configuration controller
@@ -380,12 +380,7 @@ public class Startup
             return ConfigurationConstants.AuthModeEnum.None;
         }
 
-        var parsedSuccessfully = Enum.TryParse(
-            authenticationMode,
-            true,
-            out ConfigurationConstants.AuthModeEnum parsed);
-
-        return parsedSuccessfully && Enum.IsDefined(parsed)
+        return StartupArgumentsParser.TryParseAuthModeName(authenticationMode.Trim(), out var parsed)
             ? parsed
             : null;
     }
