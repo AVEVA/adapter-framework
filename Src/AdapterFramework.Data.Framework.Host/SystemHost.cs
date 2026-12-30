@@ -65,8 +65,6 @@ public static class SystemHost
 
     public static int Port { get; private set; }
 
-    private static IPAddress BindAddress { get; set; }
-
     public static string BaseAddress { get; private set; }
 
     public static string MachineName { get; private set; }
@@ -158,9 +156,10 @@ public static class SystemHost
     {
         HostNameSet hostNames = null;
         string clientFacingHost = null;
+        IPAddress bindAddress = null;
         try
         {
-            BindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
+            bindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
             Port = EdgeSystemHelper.GetHttpsPort(_configuration);
             MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
             HstsSettings = EdgeSystemHelper.GetHstsSettings(_configuration);
@@ -171,8 +170,8 @@ public static class SystemHost
                 _systemLogger.LogWarning("Could not resolve the FQDN for {ShortName}. Using the short name for the base address and certificate name checks.", hostNames.ShortName);
             }
 
-            clientFacingHost = GetClientFacingHost(BindAddress, hostNames);
-            BaseAddress = BuildBaseAddress(clientFacingHost, Port);
+            clientFacingHost = GetClientFacingHost(bindAddress, hostNames);
+            BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, clientFacingHost, Port);
             _httpsServerCertificateRuntimeState = new HttpsServerCertificateRuntimeState(_configuration, hostNames, _systemLogger);
             _httpsServerCertificateRuntimeState.Start();
         }
@@ -194,7 +193,7 @@ public static class SystemHost
             })
             .ConfigureWebHostDefaults(webBuilder =>
             {
-                webBuilder.UseStartup(_ => new Startup(_configuration, _logManager, BindAddress, clientFacingHost));
+                webBuilder.UseStartup(_ => new Startup(_configuration, _logManager, bindAddress, clientFacingHost));
                 webBuilder.UseContentRoot(Path.GetDirectoryName(AppContext.BaseDirectory) ?? string.Empty);
                 webBuilder.ConfigureLogging((logging) =>
                 {
@@ -211,7 +210,7 @@ public static class SystemHost
                 {
                     serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
 
-                    serverOptions.Listen(BindAddress, Port, listenOptions =>
+                    serverOptions.Listen(bindAddress, Port, listenOptions =>
                     {
                         listenOptions.UseHttps(new TlsHandshakeCallbackOptions
                         {
@@ -240,16 +239,6 @@ public static class SystemHost
     private static string GetLoggingDirectoryPath(IConfigurationProvider configurationProvider)
     {
         return Path.Combine(configurationProvider.GetCommonApplicationDataDirectoryPath(), EdgeSystemConstants.LoggingDirectoryName, " ").TrimEnd();
-    }
-
-    internal static string BuildBaseAddress(string bindAddress, int port)
-    {
-        if (IPAddress.TryParse(bindAddress, out var ipAddress) && ipAddress.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            bindAddress = $"[{bindAddress}]";
-        }
-
-        return string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, bindAddress, port);
     }
 
     private static string GetClientFacingHost(IPAddress bindAddress, HostNameSet hostNames)
