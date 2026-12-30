@@ -94,4 +94,52 @@ public class RequestProtectionOptions_Tests
         Assert.Contains("https://trusted.example.com", options.AllowedOrigins, StringComparer.OrdinalIgnoreCase);
         Assert.Contains("https://trusted.example.com:8443", options.AllowedOrigins, StringComparer.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void Create_AllowedOriginsFromJsonStringOverride_AreApplied()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                [ConfigurationConstants.ApplicationCorsAllowedOriginsKey] = "[\"https://ui.example.com\",\"https://ops.example.com\"]",
+            })
+            .Build();
+
+        var options = RequestProtectionOptions.Create(configuration, IPAddress.Parse("127.0.0.1"), "localhost");
+
+        Assert.Equal(2, options.AllowedOrigins.Count);
+        Assert.Contains("https://ui.example.com", options.AllowedOrigins, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("https://ops.example.com", options.AllowedOrigins, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Create_AllowedOriginsFromEmptyJsonStringOverride_ReturnsEmptyList()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                [ConfigurationConstants.ApplicationCorsAllowedOriginsKey] = "[]",
+            })
+            .Build();
+
+        var options = RequestProtectionOptions.Create(configuration, IPAddress.Parse("127.0.0.1"), "localhost");
+
+        Assert.Empty(options.AllowedOrigins);
+    }
+
+    [Fact]
+    public void Create_AllowedHostsFromJsonStringOverride_AreApplied()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                [ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey] = "[\"localhost\",\"127.0.0.1\"]",
+            })
+            .Build();
+
+        var options = RequestProtectionOptions.Create(configuration, IPAddress.Parse("127.0.0.1"), "localhost");
+
+        Assert.Contains("localhost", options.AllowedHosts, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("127.0.0.1", options.AllowedHosts, StringComparer.OrdinalIgnoreCase);
+    }
 }

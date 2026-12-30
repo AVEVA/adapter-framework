@@ -41,6 +41,9 @@ internal static class ConfigurationConstants
     internal const string ApplicationDataDirectoryParameter = "--applicationdatadirectory:";
     internal const string ApplicationPortParameter = "--port:";
     internal const string ApplicationBindAddressParameter = "--bindaddress:";
+    internal const string CorsAllowedOriginsParameter = "--corsallowedorigins:";
+    internal const string SecurityContentSecurityPolicyParameter = "--securitycsp:";
+    internal const string ApiAllowedHostsParameter = "--apiallowedhosts:";
     internal const string DeviceNameParameter = "--devicename:";
     internal const string InstanceParameter = "--instance:";
 

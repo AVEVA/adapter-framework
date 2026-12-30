@@ -24,7 +24,7 @@ namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
 public class ContentSecurityPolicyMiddleware
 {
     private const string HeaderCspKey = "Content-Security-Policy";
-    internal const string DefaultContentSecurityPolicy = "default-src 'self';object-src 'none';frame-ancestors 'none'";
+    internal const string DefaultContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
 
     private readonly RequestDelegate _next;
     private readonly string _contentSecurityPolicy;

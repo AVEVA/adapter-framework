@@ -17,6 +17,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using AdapterFramework.Data.Framework.Host.Configuration;
 
@@ -57,8 +58,8 @@ public sealed class RequestProtectionOptions
 
         resolveHostCandidates ??= ResolveHostCandidates;
 
-        var configuredAllowedHosts = configuration.GetSection(ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey).Get<string[]>();
-        var configuredAllowedOrigins = configuration.GetSection(ConfigurationConstants.ApplicationCorsAllowedOriginsKey).Get<string[]>();
+        var configuredAllowedHosts = ReadStringArraySetting(configuration, ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey);
+        var configuredAllowedOrigins = ReadStringArraySetting(configuration, ConfigurationConstants.ApplicationCorsAllowedOriginsKey);
 
         var allowedHosts = configuredAllowedHosts?.Length > 0
             ? ValidateAllowedHosts(configuredAllowedHosts)
@@ -206,5 +207,29 @@ public sealed class RequestProtectionOptions
     internal static bool TryNormalizeOrigin(string origin, out string normalizedOrigin)
     {
         return TryParseAllowedOrigin(origin, out normalizedOrigin);
+    }
+
+    private static string[] ReadStringArraySetting(IConfiguration configuration, string settingKey)
+    {
+        var stringSettingValue = configuration.GetValue<string>(settingKey);
+        if (stringSettingValue is null)
+        {
+            return configuration.GetSection(settingKey).Get<string[]>();
+        }
+
+        try
+        {
+            var parsedValues = JsonSerializer.Deserialize<string[]>(stringSettingValue);
+            if (parsedValues is null)
+            {
+                throw new InvalidOperationException($"Invalid configuration entry in '{settingKey}': '{stringSettingValue}'.");
+            }
+
+            return parsedValues;
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException($"Invalid configuration entry in '{settingKey}': '{stringSettingValue}'.");
+        }
     }
 }

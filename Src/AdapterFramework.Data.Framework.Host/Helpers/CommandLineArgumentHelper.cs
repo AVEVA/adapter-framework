@@ -16,6 +16,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using AdapterFramework.Data.Framework.Host.Configuration;
 
@@ -82,6 +83,36 @@ internal class CommandLineArgumentHelper
 
                 configurationValueOverride[ConfigurationConstants.DeviceNameKey] = deviceName;
             }
+
+            if (argument.StartsWith(ConfigurationConstants.CorsAllowedOriginsParameter, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryGetJsonArrayArgumentValue(argument, ConfigurationConstants.CorsAllowedOriginsParameter, out var allowedOriginsJson, out errorMessage))
+                {
+                    return null;
+                }
+
+                configurationValueOverride[ConfigurationConstants.ApplicationCorsAllowedOriginsKey] = allowedOriginsJson;
+            }
+
+            if (argument.StartsWith(ConfigurationConstants.SecurityContentSecurityPolicyParameter, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryGetStringArgumentValue(argument, ConfigurationConstants.SecurityContentSecurityPolicyParameter, out var contentSecurityPolicy, out errorMessage))
+                {
+                    return null;
+                }
+
+                configurationValueOverride[ConfigurationConstants.ApplicationSecurityHeadersContentSecurityPolicyKey] = contentSecurityPolicy;
+            }
+
+            if (argument.StartsWith(ConfigurationConstants.ApiAllowedHostsParameter, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryGetJsonArrayArgumentValue(argument, ConfigurationConstants.ApiAllowedHostsParameter, out var allowedHostsJson, out errorMessage))
+                {
+                    return null;
+                }
+
+                configurationValueOverride[ConfigurationConstants.ApplicationRequestOriginValidationAllowedHostsKey] = allowedHostsJson;
+            }
         }
 
         configurationBuilder.AddInMemoryCollection(configurationValueOverride);
@@ -94,6 +125,31 @@ internal class CommandLineArgumentHelper
         errorMessage = null;
         argumentValue = inputArgument[argumentName.Length..].Trim();
         if (string.IsNullOrWhiteSpace(argumentValue))
+        {
+            errorMessage = $"Invalid input provided for startup argument {argumentName}.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool TryGetJsonArrayArgumentValue(string inputArgument, string argumentName, out string argumentValue, out string errorMessage)
+    {
+        if (!TryGetStringArgumentValue(inputArgument, argumentName, out argumentValue, out errorMessage))
+        {
+            return false;
+        }
+
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<string[]>(argumentValue);
+            if (parsed is null)
+            {
+                errorMessage = $"Invalid input provided for startup argument {argumentName}.";
+                return false;
+            }
+        }
+        catch (JsonException)
         {
             errorMessage = $"Invalid input provided for startup argument {argumentName}.";
             return false;
