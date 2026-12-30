@@ -101,6 +101,10 @@ public class Startup
     {
         _configurationProvider = new JsonConfigurationProvider(SystemHost.ApplicationDataDirectory);
         var requestProtectionOptions = RequestProtectionOptions.Create(_appSettingsConfiguration, _bindAddress, _clientFacingHostName);
+        var contentSecurityPolicyOptions = new ContentSecurityPolicyOptions
+        {
+            ContentSecurityPolicy = _appSettingsConfiguration.GetValue<string>(ConfigurationConstants.ApplicationSecurityHeadersContentSecurityPolicyKey),
+        };
 
         if (_configurationProvider.TryGetConfiguration(EdgeSystemConstants.SystemComponentId, EdgeSystemConstants.SystemLevelResetMarkerFile,
             typeof(object), out _, out _))
@@ -128,6 +132,7 @@ public class Startup
 
         services.AddSingleton<IRequestMetricsTracker, RequestMetricsTracker>();
         services.AddRouting();
+        services.AddSingleton(contentSecurityPolicyOptions);
         services.AddSingleton(requestProtectionOptions);
         services.AddCors(options =>
         {

@@ -14,8 +14,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Configuration;
-using AdapterFramework.Data.Framework.Host.Configuration;
 
 namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
 
@@ -31,10 +29,10 @@ public class ContentSecurityPolicyMiddleware
     private readonly RequestDelegate _next;
     private readonly string _contentSecurityPolicy;
 
-    public ContentSecurityPolicyMiddleware(RequestDelegate next, IConfiguration configuration)
+    public ContentSecurityPolicyMiddleware(RequestDelegate next, ContentSecurityPolicyOptions options)
     {
         _next = next;
-        _contentSecurityPolicy = configuration.GetValue<string>(ConfigurationConstants.ApplicationSecurityHeadersContentSecurityPolicyKey);
+        _contentSecurityPolicy = options?.ContentSecurityPolicy;
 
         if (string.IsNullOrWhiteSpace(_contentSecurityPolicy))
         {
