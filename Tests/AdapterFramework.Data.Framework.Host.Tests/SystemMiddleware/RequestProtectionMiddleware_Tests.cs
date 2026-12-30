@@ -47,6 +47,7 @@ public class RequestProtectionMiddleware_Tests
     [Theory]
     [InlineData("null")]
     [InlineData(":::malformed:::")]
+    [InlineData("https://unapproved.example.com")]
     public async Task Invoke_ConfigurationRoute_InvalidOrigin_ReturnsForbidden(string origin)
     {
         var nextExecuted = false;
@@ -106,28 +107,6 @@ public class RequestProtectionMiddleware_Tests
         await middleware.Invoke(context);
 
         Assert.True(nextExecuted);
-    }
-
-    [Fact]
-    public async Task Invoke_ConfigurationRoute_ValidButUnapprovedOrigin_ReturnsForbidden()
-    {
-        var nextExecuted = false;
-        var middleware = new RequestProtectionMiddleware(_ =>
-        {
-            nextExecuted = true;
-            return Task.CompletedTask;
-        }, CreateOptions());
-
-        var context = new DefaultHttpContext();
-        context.Request.Path = "/api/v1/Configuration/System";
-        context.Request.Host = new HostString("localhost");
-        context.Request.Headers[RequestProtectionOptions.RequiredXRequestedWithHeaderName] = RequestProtectionOptions.RequiredXRequestedWithHeaderValue;
-        context.Request.Headers["Origin"] = "https://unapproved.example.com";
-
-        await middleware.Invoke(context);
-
-        Assert.False(nextExecuted);
-        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
     }
 
     [Fact]
