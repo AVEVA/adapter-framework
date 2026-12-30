@@ -142,9 +142,8 @@ public static class SystemHost
         }
         catch (Exception ex) when (ex is OptionsValidationException or ApplicationSettingsException)
         {
-            Environment.ExitCode = 1;
             _systemLogger?.LogCritical(ex, "Adapter startup configuration is invalid. The adapter is shutting down.");
-            return;
+            throw new HostInitializationException(ex.Message, ex);
         }
         catch (Exception ex)
         {

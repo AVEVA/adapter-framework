@@ -706,6 +706,8 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     [InlineData("--kerberoslocalgroup:")]
     [InlineData("--kerberoslocalgroup:   ")]
     [InlineData("--kerberoslocalgroupsid:")]
+    [InlineData("--kerberoslocalgroup")]
+    [InlineData("--KERBEROSLOCALGROUPSID")]
     internal void CreateConfiguration_EmptyKerberosArgument_ReturnsError(string argument)
     {
         var instanceId = Guid.NewGuid().ToString("N");

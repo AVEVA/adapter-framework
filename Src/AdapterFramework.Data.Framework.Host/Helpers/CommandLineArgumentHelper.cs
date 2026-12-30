@@ -64,7 +64,7 @@ internal class CommandLineArgumentHelper
             return null;
         }
         
-        configurationBuilder.AddInMemoryCollection(configurationValueOverride);
+        configurationBuilder.Add(new StartupArgumentConfigurationSource(configurationValueOverride));
         errorMessage = null;
         return configurationBuilder.Build();
     }

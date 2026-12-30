@@ -39,6 +39,13 @@ internal class StartupArgumentsParser
 
         foreach (var argument in arguments)
         {
+            if (argument.Equals(ConfigurationConstants.KerberosLocalGroupParameter.TrimEnd(':'), StringComparison.OrdinalIgnoreCase) ||
+                argument.Equals(ConfigurationConstants.KerberosLocalGroupSidParameter.TrimEnd(':'), StringComparison.OrdinalIgnoreCase))
+            {
+                errorMessage = $"Invalid input provided for startup argument {argument}. Expected {argument}:<value>.";
+                return false;
+            }
+
             var kerberosParameter = argument.StartsWith(ConfigurationConstants.KerberosLocalGroupParameter, StringComparison.InvariantCultureIgnoreCase)
                 ? ConfigurationConstants.KerberosLocalGroupParameter
                 : argument.StartsWith(ConfigurationConstants.KerberosLocalGroupSidParameter, StringComparison.InvariantCultureIgnoreCase)
