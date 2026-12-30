@@ -20,17 +20,19 @@ namespace AdapterFramework.Data.Framework.Host.Configuration;
 
 internal class StartupArgumentsParser
 {
+    internal static readonly (string Parameter, string ConfigurationKey)[] KerberosArgumentMappings =
+    [
+        (ConfigurationConstants.KerberosLocalGroupParameter, ConfigurationConstants.KerberosLocalGroupNameKey),
+        (ConfigurationConstants.KerberosLocalGroupSidParameter, ConfigurationConstants.KerberosLocalGroupSidKey),
+    ];
+
+    private static readonly string AuthModeArgument = ConfigurationConstants.AuthModeParameter.TrimEnd(':');
+
     public static bool Parse(string[] arguments, Dictionary<string, string> configurationValueOverride, out string errorMessage, out string warningMessage, out bool commandLineOverridesSelectionMode)
     {
         errorMessage = null;
         warningMessage = null;
         commandLineOverridesSelectionMode = false;
-        var kerberosArgumentMappings = new[]
-            {
-                (ConfigurationConstants.KerberosLocalGroupParameter, ConfigurationConstants.KerberosLocalGroupNameKey),
-                (ConfigurationConstants.KerberosLocalGroupSidParameter, ConfigurationConstants.KerberosLocalGroupSidKey),
-            };
-
         foreach (var argument in arguments)
         {
             if (argument.StartsWith(ConfigurationConstants.ApplicationPortParameter, StringComparison.InvariantCultureIgnoreCase))
@@ -57,7 +59,30 @@ internal class StartupArgumentsParser
                 configurationValueOverride[ConfigurationConstants.DeviceNameKey] = deviceName;
             }
 
-            foreach (var (parameter, configurationKey) in kerberosArgumentMappings)
+            if (argument.StartsWith(AuthModeArgument, StringComparison.OrdinalIgnoreCase))
+            {
+                if (argument.Length == AuthModeArgument.Length || argument[AuthModeArgument.Length] != ':')
+                {
+                    errorMessage = $"Invalid input provided for startup argument {AuthModeArgument}. Expected {ConfigurationConstants.AuthModeParameter}<mode>.";
+                    return false;
+                }
+
+                if (!TryGetStringArgumentValue(argument, ConfigurationConstants.AuthModeParameter, out var value, out errorMessage))
+                {
+                    return false;
+                }
+
+                if (!TryParseAuthModeName(value, out var mode))
+                {
+                    var authModeNames = string.Join(", ", Enum.GetNames<ConfigurationConstants.AuthModeEnum>());
+                    errorMessage = $"Invalid value for startup argument {AuthModeArgument}. Use one of: {authModeNames}.";
+                    return false;
+                }
+
+                configurationValueOverride[ConfigurationConstants.AuthModeKey] = mode.ToString();
+            }
+
+            foreach (var (parameter, configurationKey) in KerberosArgumentMappings)
             {
                 var parameterName = parameter.TrimEnd(':');
                 if (argument.Equals(parameterName, StringComparison.OrdinalIgnoreCase))
@@ -95,5 +120,12 @@ internal class StartupArgumentsParser
         }
 
         return true;
+    }
+
+    private static bool TryParseAuthModeName(string value, out ConfigurationConstants.AuthModeEnum mode)
+    {
+        return Enum.TryParse(value, ignoreCase: true, out mode) &&
+            Enum.IsDefined(mode) &&
+            string.Equals(value, mode.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 }

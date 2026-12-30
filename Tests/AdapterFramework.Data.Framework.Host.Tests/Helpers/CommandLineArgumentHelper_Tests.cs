@@ -35,9 +35,12 @@ public class CommandLineArgumentHelper_Tests : IDisposable
     private const string KerberosLocalGroupSidParameter = $"{KerberosLocalGroupSidArgument}:";
     private const string FileGroupName = "File Group";
     private const string FileGroupSid = "S-1-5-21-1";
+    private const string KerberosAuthorizationContent =
+        "\"Authorization\":{\"AccessAdapter\":{\"Kerberos\":{" +
+        "\"LocalGroup\":{\"Name\":\"" + FileGroupName + "\",\"Sid\":\"" + FileGroupSid + "\"}}}}";
+    private const string KerberosModeContent = "\"Authentication\":{\"Mode\":\"Kerberos\"}";
     private const string KerberosAppSettingsContent =
-        "{\"ApplicationSettings\":{\"Authorization\":{\"AccessAdapter\":{\"Kerberos\":{" +
-        "\"LocalGroup\":{\"Name\":\"" + FileGroupName + "\",\"Sid\":\"" + FileGroupSid + "\"}}}}}}";
+        "{\"ApplicationSettings\":{" + KerberosModeContent + "," + KerberosAuthorizationContent + "}}";
     private const string TestAppDataDirectory = "test/";
     private const string TestMachineName = "TestMachine";
 
@@ -239,7 +242,7 @@ public class CommandLineArgumentHelper_Tests : IDisposable
         var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
         try
         {
-            File.WriteAllText(appSettingsFilePath, "{\"ApplicationSettings\":{}}");
+            File.WriteAllText(appSettingsFilePath, "{\"ApplicationSettings\":{" + KerberosModeContent + "}}");
             var configuration = CommandLineArgumentHelper.CreateConfiguration(
                  [$"{KerberosLocalGroupParameter}first", $"{KerberosLocalGroupParameter}last"],
                 out var error);
@@ -250,6 +253,49 @@ public class CommandLineArgumentHelper_Tests : IDisposable
         {
             DeleteAppSettingsFile(appSettingsFilePath);
         }
+    }
+
+    [Theory]
+    [InlineData("--authmode")]
+    [InlineData("--authmode=Kerberos")]
+    [InlineData("--authmode:  ")]
+    [InlineData("--authmode:Unknown")]
+    [InlineData("--authmode:0")]
+    [InlineData("--authmode:Kerberos, None")]
+    public void Parse_InvalidAuthModeArgument_ReturnsError(string argument)
+    {
+        var overrides = new Dictionary<string, string>();
+
+        Assert.False(StartupArgumentsParser.Parse([argument], overrides, out var error, out _, out _));
+        Assert.Contains("--authmode", error, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(ConfigurationConstants.AuthModeKey, overrides.Keys);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("Kerberos", "Kerberos", "--kerberoslocalgroup:Override")]
+    [InlineData("Kerberos", "None", "--AUTHMODE: none ")]
+    [InlineData("None", "Kerberos", "--kerberoslocalgroup:Override", "--authmode:kerberos")]
+    [InlineData("Kerberos", "Kerberos", "--authmode:None", "--authmode:Kerberos", "--kerberoslocalgroupsid:S-1-5-21-123")]
+    internal void CreateConfiguration_CompatibleAuthMode_UsesEffectiveMode(string fileMode, string expectedMode, params string[] arguments)
+    {
+        var configuration = CreateAuthConfiguration(fileMode, arguments, out var error);
+
+        Assert.Null(error);
+        Assert.Equal(expectedMode, configuration[ConfigurationConstants.AuthModeKey]);
+    }
+
+    [Theory]
+    [InlineData("Kerberos", "--kerberoslocalgroup", "--authmode:None", "--kerberoslocalgroup:Override")]
+    [InlineData("Kerberos", "--kerberoslocalgroupsid", "--kerberoslocalgroupsid:S-1-5-21-123", "--authmode:None")]
+    [InlineData(null, "--kerberoslocalgroup", "--kerberoslocalgroup:Override")]
+    [InlineData("None", "--kerberoslocalgroupsid", "--kerberoslocalgroupsid:S-1-5-21-123")]
+    internal void CreateConfiguration_KerberosArgumentWithOtherAuthMode_ReturnsError(string fileMode, string expectedArgument, params string[] arguments)
+    {
+        var configuration = CreateAuthConfiguration(fileMode, arguments, out var error);
+
+        Assert.Null(configuration);
+        Assert.Contains($"{expectedArgument}", error, StringComparison.Ordinal);
     }
 
     protected virtual void Dispose(bool disposing)
@@ -272,6 +318,21 @@ public class CommandLineArgumentHelper_Tests : IDisposable
         if (File.Exists(path))
         {
             File.Delete(path);
+        }
+    }
+
+    private static IConfiguration CreateAuthConfiguration(string fileMode, string[] arguments, out string error)
+    {
+        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var authentication = fileMode == null ? string.Empty : $"\"Authentication\":{{\"Mode\":\"{fileMode}\"}},";
+        try
+        {
+            File.WriteAllText(appSettingsFilePath, $"{{\"ApplicationSettings\":{{{authentication}{KerberosAuthorizationContent}}}}}");
+            return CommandLineArgumentHelper.CreateConfiguration(arguments, out error);
+        }
+        finally
+        {
+            DeleteAppSettingsFile(appSettingsFilePath);
         }
     }
 

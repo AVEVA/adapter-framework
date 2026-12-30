@@ -65,8 +65,24 @@ internal class CommandLineArgumentHelper
         }
 
         configurationBuilder.Add(new StartupArgumentConfigurationSource(configurationValueOverride));
+        var configuration = configurationBuilder.Build();
+
+        // Check whether Kerberos arguments are provided with a non-Kerberos authentication mode
+        var authMode = configuration[ConfigurationConstants.AuthModeKey]?.Trim();
+        if (!string.Equals(authMode, nameof(ConfigurationConstants.AuthModeEnum.Kerberos), StringComparison.OrdinalIgnoreCase))
+        {
+            var (parameter, _) = StartupArgumentsParser.KerberosArgumentMappings
+                .FirstOrDefault(mapping => configurationValueOverride.ContainsKey(mapping.ConfigurationKey));
+            if (parameter != null)
+            {
+                var effectiveMode = string.IsNullOrEmpty(authMode) ? nameof(ConfigurationConstants.AuthModeEnum.None) : authMode;
+                errorMessage = $"Startup argument {parameter.TrimEnd(':')} requires authentication mode Kerberos. The current mode is {effectiveMode}.";
+                return null;
+            }
+        }
+
         errorMessage = null;
-        return configurationBuilder.Build();
+        return configuration;
     }
 
     private static string GetAppSettingsFileName(string[] arguments)
