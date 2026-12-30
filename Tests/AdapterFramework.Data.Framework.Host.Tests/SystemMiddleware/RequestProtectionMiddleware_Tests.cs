@@ -110,6 +110,31 @@ public class RequestProtectionMiddleware_Tests
     }
 
     [Fact]
+    public async Task Invoke_ConfigurationRoute_AllowlistedOriginWithExplicitTrailingSlash_ReturnsForbidden()
+    {
+        var nextExecuted = false;
+        var middleware = new RequestProtectionMiddleware(_ =>
+        {
+            nextExecuted = true;
+            return Task.CompletedTask;
+        }, CreateOptions(new Dictionary<string, string>
+        {
+            ["ApplicationSettings:Cors:AllowedOrigins:0"] = "https://trusted.example.com",
+        }));
+
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/api/v1/Configuration/System";
+        context.Request.Host = new HostString("localhost");
+        context.Request.Headers[RequestProtectionOptions.RequiredXRequestedWithHeaderName] = RequestProtectionOptions.RequiredXRequestedWithHeaderValue;
+        context.Request.Headers["Origin"] = "https://trusted.example.com/";
+
+        await middleware.Invoke(context);
+
+        Assert.False(nextExecuted);
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+    }
+
+    [Fact]
     public async Task Invoke_ConfigurationRoute_SameValidatedApiOrigin_Proceeds()
     {
         var nextExecuted = false;

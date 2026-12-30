@@ -111,6 +111,11 @@ public sealed class RequestProtectionMiddleware
             return false;
         }
 
+        if (origin.EndsWith('/'))
+        {
+            return false;
+        }
+
         if (!RequestProtectionOptions.TryNormalizeOrigin(origin, out var normalizedOrigin))
         {
             return false;
