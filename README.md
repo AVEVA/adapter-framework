@@ -92,4 +92,3 @@ format. Drain endpoint and failover buffers before rolling back to an earlier re
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) - How to contribute changes, tests, and documentation.
 - [SECURITY.md](SECURITY.md) - How to report suspected vulnerabilities responsibly.
-- [docs/advanced-security-overrides.md](docs/advanced-security-overrides.md) - Advanced Host.exe security-related startup overrides.
