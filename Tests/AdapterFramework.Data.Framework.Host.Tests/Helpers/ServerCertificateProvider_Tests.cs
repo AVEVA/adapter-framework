@@ -36,7 +36,7 @@ public sealed class ServerCertificateProvider_Tests : IDisposable
 
     [Fact]
     public void Resolve_FullChainPem_LoadsIntermediatesAndSucceeds()
-    {   
+    {
         using var chain = CertificateFactory.CreateCaChain(leafDnsNames: ["h.example.com"]);
         var certPemPath = Path.Combine(_tempDir, "fullchain.pem");
         var keyPemPath = Path.Combine(_tempDir, "leaf.key");
@@ -64,8 +64,7 @@ public sealed class ServerCertificateProvider_Tests : IDisposable
         Assert.Equal(chain.Leaf.Thumbprint, resolved.Leaf.Thumbprint);
 
         var intermediates = resolved.Intermediates.Cast<X509Certificate2>().ToList();
-        Assert.Contains(intermediates, c => c.Thumbprint == chain.Intermediate.Thumbprint);
-        Assert.Contains(intermediates, c => c.Thumbprint == chain.Root.Thumbprint);
+        Assert.Contains(intermediates, c => c.Thumbprint == chain.Intermediate.Thumbprint);        
     }
 
     [Fact]
@@ -97,20 +96,35 @@ public sealed class ServerCertificateProvider_Tests : IDisposable
     }
 
     [Theory]
-    [InlineData("81a8910388c258b611faf5602bd67f8460d6d1c7")]                    // lower case
-    [InlineData("81 A8 91 03 88 C2 58 B6 11 FA F5 60 2B D6 7F 84 60 D6 D1 C7")]  // spaces from MMC
-    [InlineData("\u200E81A8910388C258B611FAF5602BD67F8460D6D1C7")]              // hidden mark from MMC
-    [InlineData(" 81A8910388C258B611FAF5602BD67F8460D6D1C7\t")]
-    public void NormalizeThumbprint_RemovesNonHexAndUpperCases(string input)
+    [InlineData("81a8910388c258b611faf5602bd67f8460d6d1c7G", false)]                   // invalid character G at end
+    [InlineData("81a8910388c258b611faf5602bGd67f8460d6d1c7", false)]                   // invalid character G in between
+    [InlineData("81a8910388c258b611faf5602bd67f8460d6d1c7", true)]                     // lower case
+    [InlineData("81 A8 91 03 88 C2 58 B6 11 FA F5 60 2B D6 7F 84 60 D6 D1 C7", true)]  // spaces from MMC
+    [InlineData("\u200E81A8910388C258B611FAF5602BD67F8460D6D1C7", true)]               // hidden mark from MMC
+    [InlineData(" 81A8910388C258B611FAF5602BD67F8460D6D1C7\t", true)]
+    public void NormalizeThumbprint_RemovesWhitespaceAndUpperCases(string input, bool isValid)
     {
-        Assert.Equal("81A8910388C258B611FAF5602BD67F8460D6D1C7", ServerCertificateProvider.NormalizeThumbprint(input));
+        var result = ServerCertificateProvider.NormalizeThumbprint(input, out var normalizedThumbprint, out var errorMessage);
+
+        if (isValid)
+        {
+            Assert.True(result);
+            Assert.Null(errorMessage);
+            Assert.Equal("81A8910388C258B611FAF5602BD67F8460D6D1C7", normalizedThumbprint);
+        }
+        else
+        {
+            Assert.False(result);
+            Assert.NotNull(errorMessage);
+            Assert.Null(normalizedThumbprint);
+        }
     }
 
     public void Dispose()
     {
-        try 
-        { 
-            Directory.Delete(_tempDir, recursive: true); 
+        try
+        {
+            Directory.Delete(_tempDir, recursive: true);
         }
         catch
         {

@@ -40,7 +40,7 @@ public static class EdgeSystemHelper
             Environment.Exit(0);
         }
     }
-    
+
     internal static IPAddress GetBindAddress(IConfiguration configuration)
     {
         var bindAddress = configuration.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey);
@@ -112,6 +112,27 @@ public static class EdgeSystemHelper
         var httpsSettings = configuration.GetSection(ConfigurationConstants.ApplicationHttpsSettingsKey).Get<HttpsSettings>();
 
         return httpsSettings?.ServerCertificate;
+    }
+
+    internal static HstsSettings GetHstsSettings(IConfiguration configuration)
+    {
+        HstsSettings hstsSettings;
+        try
+        {
+            hstsSettings = configuration.GetSection(ConfigurationConstants.ApplicationHstsSettingsKey)
+                .Get<HstsSettings>(options => options.ErrorOnUnknownConfiguration = true) ?? new HstsSettings();
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationHstsSettingsKey} contains an unknown, misspelled or invalid setting: {ex.Message}", ex);
+        }
+
+        if (hstsSettings.MaxAgeDays is < 0 or > ConfigurationConstants.MaxHstsMaxAgeDays)
+        {
+            throw new InvalidOperationException($"{ConfigurationConstants.HstsMaxAgeDaysKey} '{hstsSettings.MaxAgeDays}' is invalid. It must be between 0 and {ConfigurationConstants.MaxHstsMaxAgeDays}.");
+        }
+
+        return hstsSettings;
     }
 
     internal static int GetMaxActiveAwaitableScopes(IConfiguration configuration)

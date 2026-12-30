@@ -13,12 +13,20 @@
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 using Microsoft.AspNetCore.Builder;
+using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.SystemMiddleware;
 
 namespace AdapterFramework.Data.Framework.Host;
 
 public static class ApplicationBuilderExtensions
 {
+    /// <summary>
+    /// Adds the Strict-Transport-Security header to HTTPS responses when <see cref="HstsSettings.Enabled"/> is set.
+    /// Options come from <see cref="ServiceCollectionExtensions.AddHstsFromSettings"/>.
+    /// </summary>
+    public static IApplicationBuilder UseHstsMiddleware(this IApplicationBuilder app, HstsSettings hstsSettings) =>
+        hstsSettings is { Enabled: true } ? app.UseHsts() : app;
+
     public static IApplicationBuilder UseRequestMetricsMiddleware(this IApplicationBuilder app)
     {
         return app.UseMiddleware<RequestMetricsMiddleware>();

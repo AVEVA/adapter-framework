@@ -122,6 +122,8 @@ public class Startup
             options.ConfigureEndpointDefaults(o => o.Protocols = HttpProtocols.Http1);
         });
 
+        services.AddHstsFromSettings(SystemHost.HstsSettings);
+
         services.AddSingleton<IRequestMetricsTracker, RequestMetricsTracker>();
         services.AddRouting();
         services.AddCors(options =>
@@ -308,6 +310,7 @@ public class Startup
     {
         ThrowHelper.ThrowIfArgumentNull(app, nameof(app));
 
+        app.UseHstsMiddleware(SystemHost.HstsSettings);
         app.UseAllowRequestsMiddleware();
         app.UseRequestMetricsMiddleware();
         app.UseContentSecurityPolicyMiddleware();

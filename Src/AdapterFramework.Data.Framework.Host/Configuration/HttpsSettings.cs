@@ -19,4 +19,6 @@ internal sealed class HttpsSettings
     public int Port { get; set; }
 
     public ServerCertificateSettings? ServerCertificate { get; set; }
+
+    public HstsSettings Hsts { get; set; } = new();
 }

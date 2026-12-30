@@ -20,6 +20,7 @@ internal static class ConfigurationConstants
     internal const string ApplicationPortKey = "ApplicationSettings:Https:Port";
     internal const string ApplicationBindAddressKey = "ApplicationSettings:BindAddress";
     internal const string ApplicationHttpsSettingsKey = "ApplicationSettings:Https";
+    internal const string ApplicationHstsSettingsKey = "ApplicationSettings:Https:Hsts";    
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
     internal const string AuthModeKey = "ApplicationSettings:Authentication:Mode";
@@ -28,6 +29,18 @@ internal static class ConfigurationConstants
     internal const string KerberosLocalGroupNameKey = $"{KerberosAuthorizationSectionKey}:LocalGroup:Name";
     internal const string KerberosLocalGroupSidKey = $"{KerberosAuthorizationSectionKey}:LocalGroup:Sid";
     internal const string LoopbackBindAddr = "127.0.0.1";
+    internal const string HttpsServerCertificateSection = "ApplicationSettings:Https:ServerCertificate";
+    internal const string ServerCertificateSelectionModeKey = "ApplicationSettings:Https:ServerCertificate:SelectionMode";
+    internal const string ServerCertificateStoreLocationKey = "ApplicationSettings:Https:ServerCertificate:StoreLocation";
+    internal const string ServerCertificateStoreNameKey = "ApplicationSettings:Https:ServerCertificate:StoreName";
+    internal const string ServerCertificateThumbprintKey = "ApplicationSettings:Https:ServerCertificate:Thumbprint";
+    internal const string ServerCertificatePathKey = "ApplicationSettings:Https:ServerCertificate:Path";
+    internal const string ServerCertificateKeyPathKey = "ApplicationSettings:Https:ServerCertificate:KeyPath";
+    internal const string ServerCertificateValidationModeKey = "ApplicationSettings:Https:ServerCertificate:ValidationMode";
+    internal const string HstsEnabledKey = "ApplicationSettings:Https:Hsts:Enabled";
+    internal const string HstsMaxAgeDaysKey = "ApplicationSettings:Https:Hsts:MaxAgeDays";
+    internal const string HstsIncludeSubdomainsKey = "ApplicationSettings:Https:Hsts:IncludeSubdomains";
+    internal const string HstsPreloadKey = "ApplicationSettings:Https:Hsts:Preload";
     internal const string DefaultAppSettingsFileName = "appsettings.json";
     internal const string AppSettingsFileTemplate = "appsettings.{0}.json";
     internal const string DefaultInstanceId = "1";
@@ -37,11 +50,24 @@ internal static class ConfigurationConstants
     internal const string InstanceParameter = "--instance:";
     internal const string KerberosLocalGroupParameter = "--kerberoslocalgroup:";
     internal const string KerberosLocalGroupSidParameter = "--kerberoslocalgroupsid:";
-
+    internal const string ServerCertificateStoreLocationParameter = "--httpscertstorelocation:";
+    internal const string ServerCertificateStoreNameParameter = "--httpscertstorename:";    
+    internal const string ServerCertificateThumbprintParameter = "--httpscertthumbprint:";
+    internal const string ServerCertificatePathParameter = "--httpscertpath:";
+    internal const string ServerCertificateKeyPathParameter = "--httpscertkeypath:";
+    internal const string ServerCertificateValidationModeParameter = "--httpscertvalidationmode:";
+    internal const string HstsEnabledParameter = "--httpshstsenabled:";
+    internal const string HstsMaxAgeDaysParameter = "--httpshstsmaxagedays:";
+    internal const string HstsIncludeSubdomainsParameter = "--httpshstsincludesubdomains:";
+    internal const string HstsPreloadParameter = "--httpshstspreload:";
     internal const string BaseUri = "https://{0}:{1}";
 
     internal const int MinPortNumber = 1024;
     internal const int MaxPortNumber = 49151;
+    internal const int CertificateThumbprintLength = 40;
+
+    // Matches the installer's HTTPS_HSTS_MAX_AGE_DAYS limit (about 100 years); TimeSpan.FromDays overflows above 10,675,199.
+    internal const int MaxHstsMaxAgeDays = 36500;
 
     internal enum AuthModeEnum
     {

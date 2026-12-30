@@ -15,6 +15,8 @@
 using System;
 using System.Security.Cryptography.X509Certificates;
 
+namespace AdapterFramework.Data.Framework.Host.Tests.Helpers;
+
 internal sealed class CaChain : IDisposable
 {
     public X509Certificate2 Root { get; }

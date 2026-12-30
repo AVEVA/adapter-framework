@@ -18,6 +18,7 @@ using System.IO;
 using System.Net;
 using System.Net.Security;
 using System.Runtime.CompilerServices;
+using System.Security.Authentication;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
@@ -37,6 +38,7 @@ using AdapterFramework.Data.Framework.ConfigurationProvider;
 using AdapterFramework.Data.Framework.Extensions;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Helpers;
+using AdapterFramework.Data.Framework.Host.Https;
 using AdapterFramework.Data.Framework.Logger;
 using AdapterFramework.Data.Framework.Messages.Awaitable;
 using IConfigurationProvider = AdapterFramework.Data.Framework.Abstractions.Configuration.IConfigurationProvider;
@@ -51,10 +53,12 @@ public static class SystemHost
     private const string DefaultServiceName = "AVEVA Adapter Framework";
     private const long MaxRequestBodySizeBytes = 64_000_000;
     private static IConfiguration _configuration;
+    private static bool _commandLineOverridesSelectionMode;
     private static string _loggingDirectoryPath;
     private static LogManager _logManager;
     private static ILogger _systemLogger;
     private static ILogger _aspNetLogger;
+    private static HttpsServerCertificateRuntimeState _httpsServerCertificateRuntimeState;
 
     public static bool EnforceBetaTimeout { get; private set; }
 
@@ -71,6 +75,11 @@ public static class SystemHost
     public static OmfVersion OmfVersion { get; private set; }
 
     /// <summary>
+    /// Gets the HTTP Strict Transport Security settings from the <c>ApplicationSettings:Https:Hsts</c> section.
+    /// </summary>
+    public static HstsSettings HstsSettings { get; private set; } = new();
+
+    /// <summary>
     /// Gets the maximum number of awaitable scopes that can be active at once, from the <c>ApplicationSettings:MaxActiveAwaitableScopes</c> setting.
     /// </summary>
     public static int MaxActiveAwaitableScopes { get; private set; } = OmfAwaitableCoordinator.DefaultMaxActiveScopes;
@@ -83,22 +92,30 @@ public static class SystemHost
         BetaTimeoutDate = betaTimeoutDate;
         OmfVersion = omfVersion;
 
-        _configuration = CommandLineArgumentHelper.CreateConfiguration(
-            args,
-            out var configErrorMessage);
-        if (_configuration == null)
+        _configuration = CommandLineArgumentHelper.CreateConfiguration(args, out var configErrorMessage, out var configWarningMessage, out string applicationDataDir, out _commandLineOverridesSelectionMode);
+        if (string.IsNullOrWhiteSpace(applicationDataDir))
         {
-            Console.WriteLine(configErrorMessage);
-            return;
+            Console.WriteLine($"ApplicationDataDirectory is not configured. {configErrorMessage}");
+            throw new HostInitializationException(configErrorMessage);
         }
 
-        ApplicationDataDirectory = _configuration.GetValue<string>(ConfigurationConstants.ApplicationDataDirectoryKey);
-        MachineName = _configuration.GetValue<string>(ConfigurationConstants.DeviceNameKey) ?? SystemInformationResolver.GetMachineName();
-
+        ApplicationDataDirectory = applicationDataDir;
         var configurationProvider = new JsonConfigurationProvider(ApplicationDataDirectory);
         _loggingDirectoryPath = GetLoggingDirectoryPath(configurationProvider);
         _logManager = new LogManager(configurationProvider);
-        _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);
+        _systemLogger = _logManager.GetOrCreateLogger(EdgeSystemConstants.SystemLogSourceName);        
+
+        if (_configuration == null)
+        {
+            _systemLogger.LogCritical(configErrorMessage);
+            throw new HostInitializationException(configErrorMessage);
+        }
+        else if (configWarningMessage != null)
+        {
+            _systemLogger.LogWarning(configWarningMessage);
+        }
+
+        MachineName = _configuration.GetValue<string>(ConfigurationConstants.DeviceNameKey) ?? SystemInformationResolver.GetMachineName();
 
         try
         {
@@ -134,18 +151,23 @@ public static class SystemHost
             if (ex is HostInitializationException)
             {   
                 _systemLogger?.LogCritical(ex.InnerException, ex.Message);
-                Environment.Exit(1);
+                throw new HostInitializationException(ex.Message, ex.InnerException);
             }
 
             if (ex.InnerException is AddressInUseException)
             {
-                // We don't want to restart in this case, so the exception is only logged.
-                _systemLogger?.LogCritical(ex.InnerException, "Specified port is already in use.");
-                return;
+                var message = "Specified port is already in use.";
+                _aspNetLogger?.LogCritical(ex.InnerException, message);
+                throw new HostInitializationException(message, ex.InnerException);
             }
 
             _systemLogger?.LogCritical(ex, "Unexpected exception occurred.");
             throw;
+        }
+        finally
+        {
+            _httpsServerCertificateRuntimeState?.Dispose();
+            _httpsServerCertificateRuntimeState = null;
         }
     }
 
@@ -168,6 +190,7 @@ public static class SystemHost
             bindAddress = EdgeSystemHelper.GetBindAddress(_configuration);
             Port = EdgeSystemHelper.GetHttpsPort(_configuration);
             MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
+            HstsSettings = EdgeSystemHelper.GetHstsSettings(_configuration);
 
             hostNames = HostNameResolver.Resolve();
             if (hostNames.FQDN is null)
@@ -178,6 +201,8 @@ public static class SystemHost
             // Loopback binds are only reachable via 127.0.0.1; otherwise use the host name the certificate is issued for.
             var baseHost = HostHelper.IsLoopback(bindAddress) ? ConfigurationConstants.LoopbackBindAddr : hostNames.FQDN ?? hostNames.ShortName;
             BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, baseHost, Port);
+            _httpsServerCertificateRuntimeState = new HttpsServerCertificateRuntimeState(_configuration, hostNames, _systemLogger, null, null, null, _commandLineOverridesSelectionMode);
+            _httpsServerCertificateRuntimeState.Start();
         }
         catch (Exception e)
         {            
@@ -219,27 +244,24 @@ public static class SystemHost
                 {
                     serverOptions.Limits.MaxRequestBodySize = MaxRequestBodySizeBytes;
 
-                    ServerCertificateSettings serverCertificateSettings = null;
-                    CertificateRotationState certRotationState = null;
-
-                    try
-                    {
-                        serverCertificateSettings = EdgeSystemHelper.GetServerCertificateSettings(_configuration);
-                        certRotationState = CertificateRotationState.Initialize(serverCertificateSettings, hostNames, _systemLogger);
-                    }
-                    catch (Exception e)
-                    {
-                        throw new HostInitializationException("Failed to load the HTTPS server certificate.", e);
-                    }
-
                     serverOptions.Listen(bindAddress, Port, listenOptions =>
                     {
                         listenOptions.UseHttps(new TlsHandshakeCallbackOptions
                         {
-                            OnConnection = _ => ValueTask.FromResult(new SslServerAuthenticationOptions
+                            OnConnection = static _ =>
                             {
-                                ServerCertificateContext = certRotationState.GetCurrentContext()
-                            })
+                                var context = _httpsServerCertificateRuntimeState?.GetActiveContext();
+                                if (context is null)
+                                {   
+                                    throw new AuthenticationException("Server certificate context is null. No valid server certificate is available.");
+                                }
+                                
+                                return new ValueTask<SslServerAuthenticationOptions>(
+                                    new SslServerAuthenticationOptions
+                                    {
+                                        ServerCertificateContext = context,
+                                    });
+                            }
                         });
 
                         listenOptions.Protocols = HttpProtocols.Http1;

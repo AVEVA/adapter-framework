@@ -81,7 +81,7 @@ internal static class ServerCertificatePolicyValidator
         if (intermediates is not null && intermediates.Count > 0)
         {
             chain.ChainPolicy.ExtraStore.AddRange(intermediates);
-        };
+        }
 
         if (validationMode == CertificateValidationMode.AllowExpiredAndRevoked)
         {            
@@ -119,12 +119,19 @@ internal static class ServerCertificatePolicyValidator
         {
             foreach (X509ChainStatus status in chain.ChainStatus)
             {
-                if (status.Status != X509ChainStatusFlags.NoError)
+                if (status.Status != X509ChainStatusFlags.NoError && status.Status != X509ChainStatusFlags.UntrustedRoot)
                 {
                     errors.Add(status.Status == X509ChainStatusFlags.NotValidForUsage
                         ? "Certificate isn't valid for server authentication: its Extended Key Usage doesn't include Server Authentication (1.3.6.1.5.5.7.3.1)."
                         : $"Chain status: {status.Status} - {status.StatusInformation.Trim()}");
                 }
+            }
+
+            // Add UntrustedRoot error last.
+            var untrustedRootStatus = chain.ChainStatus.FirstOrDefault(s => s.Status == X509ChainStatusFlags.UntrustedRoot);
+            if (untrustedRootStatus.Status == X509ChainStatusFlags.UntrustedRoot)
+            {
+                errors.Add($"Chain status: {untrustedRootStatus.Status} - {untrustedRootStatus.StatusInformation.Trim()}");
             }
 
             bool returnTrue = false;

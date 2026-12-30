@@ -13,13 +13,15 @@
 // limitations under the License.
 // SPDX-License-Identifier: Apache-2.0
 using System;
+using System.Collections.Generic;
 using System.Security.Cryptography.X509Certificates;
 
 namespace AdapterFramework.Data.Framework.Host.Helpers;
 
 internal sealed record ResolvedServerCertificate(
     X509Certificate2 Leaf,
-    X509Certificate2Collection Intermediates) : IDisposable
+    X509Certificate2Collection Intermediates,
+    IReadOnlyList<string> Warnings = null) : IDisposable
 {
     public void Dispose()
     {
