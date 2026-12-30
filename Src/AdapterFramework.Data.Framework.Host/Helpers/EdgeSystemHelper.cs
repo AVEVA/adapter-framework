@@ -43,11 +43,19 @@ public static class EdgeSystemHelper
 
     internal static IPAddress GetBindAddress(IConfiguration configuration)
     {
+        return GetBindAddress(configuration, hostName => Dns.GetHostAddresses(hostName, AddressFamily.InterNetwork));
+    }
+
+    internal static IPAddress GetBindAddress(IConfiguration configuration, Func<string, IPAddress[]> resolveHostAddresses)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(resolveHostAddresses);
+
         var bindAddress = configuration.GetValue<string>(ConfigurationConstants.ApplicationBindAddressKey);
 
         if (string.IsNullOrWhiteSpace(bindAddress))
         {
-            throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} is not configured.");
+            bindAddress = ConfigurationConstants.DefaultBindAddress;
         }
 
         bindAddress = bindAddress.Trim();
@@ -57,7 +65,7 @@ public static class EdgeSystemHelper
             IPAddress[] resolvedAddresses = null;
             try
             {
-                resolvedAddresses = Dns.GetHostAddresses(bindAddress, AddressFamily.InterNetwork);
+                resolvedAddresses = resolveHostAddresses(bindAddress);
             }
             catch (Exception ex)
             {
@@ -65,6 +73,15 @@ public static class EdgeSystemHelper
             }
 
             if (resolvedAddresses == null || resolvedAddresses.Length == 0)
+            {
+                throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to no IPv4 addresses.");
+            }
+
+            resolvedAddresses = resolvedAddresses
+                .Where(address => address.AddressFamily == AddressFamily.InterNetwork)
+                .ToArray();
+
+            if (resolvedAddresses.Length == 0)
             {
                 throw new InvalidOperationException($"{ConfigurationConstants.ApplicationBindAddressKey} '{bindAddress}' resolved to no IPv4 addresses.");
             }

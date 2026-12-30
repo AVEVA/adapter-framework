@@ -20,7 +20,10 @@ internal static class ConfigurationConstants
     internal const string ApplicationPortKey = "ApplicationSettings:Https:Port";
     internal const string ApplicationBindAddressKey = "ApplicationSettings:BindAddress";
     internal const string ApplicationHttpsSettingsKey = "ApplicationSettings:Https";
-    internal const string ApplicationHstsSettingsKey = "ApplicationSettings:Https:Hsts";    
+    internal const string ApplicationHstsSettingsKey = "ApplicationSettings:Https:Hsts";
+    internal const string ApplicationSecurityHeadersContentSecurityPolicyKey = "ApplicationSettings:SecurityHeaders:ContentSecurityPolicy";
+    internal const string ApplicationCorsAllowedOriginsKey = "ApplicationSettings:Cors:AllowedOrigins";
+    internal const string ApplicationRequestOriginValidationAllowedHostsKey = "ApplicationSettings:RequestOriginValidation:AllowedHosts";
     internal const string DeviceNameKey = "ApplicationSettings:DeviceName";
     internal const string MaxActiveAwaitableScopesKey = "ApplicationSettings:MaxActiveAwaitableScopes";
     internal const string AuthModeKey = "ApplicationSettings:Authentication:Mode";
@@ -46,8 +49,13 @@ internal static class ConfigurationConstants
     internal const string DefaultInstanceId = "1";
     internal const string ApplicationDataDirectoryParameter = "--applicationdatadirectory:";
     internal const string ApplicationPortParameter = "--port:";
+    internal const string ApplicationBindAddressParameter = "--bindaddress:";
+    internal const string CorsAllowedOriginsParameter = "--corsallowedorigins:";
+    internal const string SecurityContentSecurityPolicyParameter = "--securitycsp:";
+    internal const string ApiAllowedHostsParameter = "--apiallowedhosts:";
     internal const string DeviceNameParameter = "--devicename:";
     internal const string InstanceParameter = "--instance:";
+    internal const string AuthModeParameter = "--authmode:";
     internal const string KerberosLocalGroupParameter = "--kerberoslocalgroup:";
     internal const string KerberosLocalGroupSidParameter = "--kerberoslocalgroupsid:";
     internal const string ServerCertificateStoreLocationParameter = "--httpscertstorelocation:";
@@ -61,6 +69,7 @@ internal static class ConfigurationConstants
     internal const string HstsIncludeSubdomainsParameter = "--httpshstsincludesubdomains:";
     internal const string HstsPreloadParameter = "--httpshstspreload:";
     internal const string BaseUri = "https://{0}:{1}";
+    internal const string DefaultBindAddress = "127.0.0.1";
 
     internal const int MinPortNumber = 1024;
     internal const int MaxPortNumber = 49151;

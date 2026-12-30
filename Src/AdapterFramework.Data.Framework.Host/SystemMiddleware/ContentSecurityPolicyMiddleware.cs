@@ -1,4 +1,4 @@
-// Copyright 2018-2026 AVEVA Group Limited
+﻿// Copyright 2018-2026 AVEVA Group Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -24,18 +24,29 @@ namespace AdapterFramework.Data.Framework.Host.SystemMiddleware;
 public class ContentSecurityPolicyMiddleware
 {
     private const string HeaderCspKey = "Content-Security-Policy";
-    private const string HeaderCspValue = "default-src 'self';object-src 'none'";
+    internal const string DefaultContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
 
     private readonly RequestDelegate _next;
+    private readonly string _contentSecurityPolicy;
 
-    public ContentSecurityPolicyMiddleware(RequestDelegate next)
+    public ContentSecurityPolicyMiddleware(RequestDelegate next, ContentSecurityPolicyOptions options)
     {
         _next = next;
+        _contentSecurityPolicy = options?.ContentSecurityPolicy;
+
+        if (string.IsNullOrWhiteSpace(_contentSecurityPolicy))
+        {
+            _contentSecurityPolicy = DefaultContentSecurityPolicy;
+        }
+        else
+        {
+            _contentSecurityPolicy = _contentSecurityPolicy.Trim();
+        }
     }
 
     public async Task Invoke(HttpContext context)
     {
-        context?.Response.Headers.Add(HeaderCspKey, HeaderCspValue);
+        context?.Response.Headers[HeaderCspKey] = _contentSecurityPolicy;
 
         await _next(context);
     }

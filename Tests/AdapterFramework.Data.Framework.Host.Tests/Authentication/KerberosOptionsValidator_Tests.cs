@@ -137,16 +137,20 @@ public class KerberosOptionsValidator_Tests
     [SupportedOSPlatform("windows")]
     public void Validate_ArgumentOverrides_ValidatesEffectiveNameAndSid()
     {
-        var appSettingsFilePath = AppContext.BaseDirectory + "appsettings.json";
+        var instanceId = Guid.NewGuid().ToString("N");
+        var instanceArgument = $"--instance:{instanceId}";
+        var appSettingsFilePath = Path.Combine(AppContext.BaseDirectory, $"appsettings.{instanceId}.json");
         try
         {
             File.WriteAllText(appSettingsFilePath, FileGroupAppSettingsContent);
             const string overrideName = "Override Group";
             const string overrideSid = "S-1-5-32-544";
 
-            var options = BindOptions(CreateConfiguration(
+            using var overriddenConfiguration = (ConfigurationRoot)CreateConfiguration(
+                instanceArgument,
                 $"{KerberosLocalGroupParameter}{overrideName}",
-                $"{KerberosLocalGroupSidParameter}{overrideSid}"));
+                $"{KerberosLocalGroupSidParameter}{overrideSid}");
+            var options = BindOptions(overriddenConfiguration);
             var lookup = new Mock<Func<string, WindowsLocalGroupDetails>>();
             lookup.Setup(x => x(overrideName))
                 .Returns(new WindowsLocalGroupDetails(new SecurityIdentifier(overrideSid), true));
@@ -156,7 +160,8 @@ public class KerberosOptionsValidator_Tests
                 .Returns(new WindowsLocalGroupDetails(new SecurityIdentifier(FileGroupSid), true));
             Assert.Contains("does not match configured SID", Validate(options, lookup.Object).FailureMessage, StringComparison.OrdinalIgnoreCase);
 
-            var invalidConfiguration = CreateConfiguration(
+            using var invalidConfiguration = (ConfigurationRoot)CreateConfiguration(
+                instanceArgument,
                 $"{KerberosLocalGroupParameter}{overrideName}",
                 $"{KerberosLocalGroupSidParameter}invalid");
             Assert.Contains(
@@ -164,7 +169,8 @@ public class KerberosOptionsValidator_Tests
                 ValidateConfiguration(invalidConfiguration, lookup.Object),
                 StringComparison.OrdinalIgnoreCase);
 
-            var missingOptions = BindOptions(CreateConfiguration($"{KerberosLocalGroupParameter}Missing Group"));
+            using var missingConfiguration = (ConfigurationRoot)CreateConfiguration(instanceArgument, $"{KerberosLocalGroupParameter}Missing Group");
+            var missingOptions = BindOptions(missingConfiguration);
             Assert.Contains("does not exist", Validate(missingOptions, lookup.Object).FailureMessage, StringComparison.OrdinalIgnoreCase);
         }
         finally

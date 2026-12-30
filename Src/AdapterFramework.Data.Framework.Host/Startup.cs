@@ -14,6 +14,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
@@ -78,6 +79,8 @@ public class Startup
 
     private JsonConfigurationProvider _configurationProvider;
     private readonly IConfiguration _appSettingsConfiguration;
+    private readonly IPAddress _bindAddress;
+    private readonly string _clientFacingHostName;
     private IEnumerable<Type> _sinkImplementations;
     private IEnumerable<Type> _adapterImplementations;
     private IEnumerable<Type> _edgeServiceImplementations;
@@ -88,17 +91,26 @@ public class Startup
 
     #region Public Methods
 
-    public Startup(IConfiguration appSettingsConfiguration, ILogManager logManager)
+    public Startup(IConfiguration appSettingsConfiguration, ILogManager logManager, IPAddress bindAddress, string clientFacingHostName)
     {
         ThrowHelper.ThrowIfArgumentNull(appSettingsConfiguration, nameof(appSettingsConfiguration));
         ThrowHelper.ThrowIfArgumentNull(logManager, nameof(logManager));
+        ThrowHelper.ThrowIfArgumentNull(bindAddress, nameof(bindAddress));
+        ThrowHelper.ThrowIfArgumentNull(clientFacingHostName, nameof(clientFacingHostName));
         _appSettingsConfiguration = appSettingsConfiguration;
         _logManager = logManager;
+        _bindAddress = bindAddress;
+        _clientFacingHostName = clientFacingHostName;
     }
 
     public void ConfigureServices(IServiceCollection services)
     {
         _configurationProvider = new JsonConfigurationProvider(SystemHost.ApplicationDataDirectory);
+        var requestProtectionOptions = RequestProtectionOptions.Create(_appSettingsConfiguration, _bindAddress, _clientFacingHostName);
+        var contentSecurityPolicyOptions = new ContentSecurityPolicyOptions
+        {
+            ContentSecurityPolicy = _appSettingsConfiguration.GetValue<string>(ConfigurationConstants.ApplicationSecurityHeadersContentSecurityPolicyKey),
+        };
 
         if (_configurationProvider.TryGetConfiguration(EdgeSystemConstants.SystemComponentId, EdgeSystemConstants.SystemLevelResetMarkerFile,
             typeof(object), out _, out _))
@@ -127,13 +139,23 @@ public class Startup
 
         services.AddSingleton<IRequestMetricsTracker, RequestMetricsTracker>();
         services.AddRouting();
+        services.AddSingleton(contentSecurityPolicyOptions);
+        services.AddSingleton(requestProtectionOptions);
         services.AddCors(options =>
         {
             options.AddDefaultPolicy(policy =>
             {
                 policy.AllowAnyHeader();
                 policy.AllowAnyMethod();
-                policy.AllowAnyOrigin();
+
+                if (requestProtectionOptions.AllowedOrigins.Any())
+                {
+                    policy.WithOrigins(requestProtectionOptions.AllowedOrigins.ToArray());
+                }
+                else
+                {
+                    policy.SetIsOriginAllowed(_ => false);
+                }
             });
         });
 
@@ -243,8 +265,7 @@ public class Startup
                 });
                 break;
             case ConfigurationConstants.AuthModeEnum.None:
-                var bindAddr = EdgeSystemHelper.GetBindAddress(_appSettingsConfiguration);
-                if (!HostHelper.IsLoopback(bindAddr))
+                if (!HostHelper.IsLoopback(_bindAddress))
                 {
                     throw new ApplicationSettingsException("\"None\" authentication mode is only supported on loopback-only binds. Please add an authentication method or update your bind address.");
                 }
@@ -324,6 +345,7 @@ public class Startup
         app.UseAllowRequestsMiddleware();
         app.UseRequestMetricsMiddleware();
         app.UseContentSecurityPolicyMiddleware();
+        app.UseRequestProtectionMiddleware();
 
         app.UseCors();
 
