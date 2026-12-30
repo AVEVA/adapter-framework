@@ -243,7 +243,7 @@ public static class SystemHost
 
     private static string GetClientFacingHost(IPAddress bindAddress, HostNameSet hostNames)
     {
-        if (IPAddress.IsLoopback(bindAddress))
+        if (IPAddress.IsLoopback(bindAddress) || IPAddress.Any.Equals(bindAddress))
         {
             return hostNames.FQDN ?? hostNames.ShortName;
         }
