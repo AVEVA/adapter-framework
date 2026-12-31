@@ -233,16 +233,8 @@ public class Startup
                     options.FallbackPolicy = accessAdapterPolicy;
                 });
                 break;
-            case ConfigurationConstants.AuthModeEnum.None:
-                var bindAddr = EdgeSystemHelper.GetBindAddress(_appSettingsConfiguration);
-                if (!HostHelper.IsLoopback(bindAddr))
-                {
-                    throw new ApplicationSettingsException("\"None\" authentication mode is only supported on loopback-only binds. Please add an authentication method or update your bind address.");
-                }
-                else
-                {
-                    _authenticationEnabled = false;
-                }
+            case ConfigurationConstants.AuthModeEnum.None:                
+                _authenticationEnabled = false;                
                 break;
             default:
                 throw new ApplicationSettingsException($"Unsupported value '{authenticationMode}' for '{ConfigurationConstants.AuthModeKey}'. Supported values: {ConfigurationConstants.AuthModeEnum.Kerberos}.");
