@@ -27,6 +27,7 @@ internal static class ConfigurationConstants
     internal const string KerberosLocalGroupNameKey = $"{KerberosAuthorizationSectionKey}:LocalGroup:Name";
     internal const string KerberosLocalGroupSidKey = $"{KerberosAuthorizationSectionKey}:LocalGroup:Sid";
     internal const string LoopbackBindAddr = "127.0.0.1";
+    internal const string WildcardBindAddr = "0.0.0.0";
     internal const string DefaultAppSettingsFileName = "appsettings.json";
     internal const string AppSettingsFileTemplate = "appsettings.{0}.json";
     internal const string DefaultInstanceId = "1";

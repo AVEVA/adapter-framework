@@ -141,23 +141,20 @@ public static class SystemHost
 
     private static IHostBuilder CreateHostBuilder(string[] args)
     {
+        Port = EdgeSystemHelper.GetPortNumber(_configuration);        
+        EdgeSystemHelper.UpdateConfigurationByAuthMode(_configuration, _systemLogger);
 
-        Port = EdgeSystemHelper.GetPortNumber(_configuration);
-        HostHelper.TryResolveHostNameWindows(_systemLogger, out string hostName);
-
-        // If bind address is not set and authentication mode is None, default to loopback address
-        var authMode = _configuration.GetValue<string>(ConfigurationConstants.AuthModeKey);
-        ConfigurationConstants.AuthModeEnum? authModeEnum =
-            Enum.TryParse(authMode, true, out ConfigurationConstants.AuthModeEnum parsed) ? parsed : null;
-        if ((authModeEnum is null || authModeEnum == ConfigurationConstants.AuthModeEnum.None) &&
-            string.IsNullOrWhiteSpace(_configuration[ConfigurationConstants.ApplicationBindAddressKey]))
+        HostNameSet hostNames = HostNameResolver.Resolve(_systemLogger);
+        var hostName = hostNames.FQDN;
+        if (hostName is null)
         {
-            _configuration[ConfigurationConstants.ApplicationBindAddressKey] = ConfigurationConstants.LoopbackBindAddr;
+            _systemLogger.LogWarning("Could not resolve the FQDN for {ShortName}. Using the short name for the base address.", hostNames.ShortName);
+            hostName = hostNames.ShortName;
         }
 
         // Base address is 127.0.0.1 if loopback and hostname if available and non-loopback or wildcard (ex. 0.0.0.0) for accessibility
         var bindAddr = EdgeSystemHelper.GetBindAddress(_configuration);
-        var baseAddr = (HostHelper.IsValidHostName(hostName) && !HostHelper.IsLoopback(bindAddr)) ? hostName : ConfigurationConstants.LoopbackBindAddr;
+        var baseAddr = (HostNameResolver.IsValidHostName(hostName) && !HostNameResolver.IsLoopback(bindAddr)) ? hostName : ConfigurationConstants.LoopbackBindAddr;
         MaxActiveAwaitableScopes = EdgeSystemHelper.GetMaxActiveAwaitableScopes(_configuration);
         BaseAddress = string.Format(CultureInfo.InvariantCulture, ConfigurationConstants.BaseUri, baseAddr, Port);
 

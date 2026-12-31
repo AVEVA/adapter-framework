@@ -248,7 +248,10 @@ internal class KerberosOptionsStartupValidator : IValidateOptions<AccessAdapterA
 
     private static (bool Resolved, string HostName) ResolveHostName(ILogger logger)
     {
-        return HostHelper.TryResolveHostNameWindows(logger, out string hostName)
+        HostNameSet hostnames = HostNameResolver.Resolve(logger);
+        var hostName = hostnames.FQDN ?? hostnames.ShortName;
+
+        return !string.IsNullOrEmpty(hostName)
             ? (true, hostName)
             : (false, string.Empty);
     }

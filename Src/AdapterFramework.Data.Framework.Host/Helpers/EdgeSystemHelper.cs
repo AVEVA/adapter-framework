@@ -24,6 +24,7 @@ using AdapterFramework.Data.Framework.Abstractions.Constants;
 using AdapterFramework.Data.Framework.Host.Configuration;
 using AdapterFramework.Data.Framework.Host.Utilities;
 using AdapterFramework.Data.Framework.Messages.Awaitable;
+using static AdapterFramework.Data.Framework.Host.Configuration.ConfigurationConstants;
 using Directory = System.IO.Directory;
 using IConfigurationProvider = AdapterFramework.Data.Framework.Abstractions.Configuration.IConfigurationProvider;
 
@@ -51,6 +52,41 @@ public static class EdgeSystemHelper
         }
 
         return portNumber;
+    }
+
+    internal static void UpdateConfigurationByAuthMode(IConfiguration configuration, ILogger logger)
+    {
+        var authMode = configuration.GetValue<string>(AuthModeKey);
+        var parsedAuthMode = AuthModeEnum.None;
+
+        if (string.IsNullOrWhiteSpace(authMode))
+        {
+            logger.LogWarning("Authentication mode is not configured. Authentication is disabled.");
+        }
+        else if (!Enum.TryParse(authMode, true, out parsedAuthMode))
+        {
+            throw new ApplicationSettingsException($"Invalid authentication mode '{authMode}'. Allowed modes are {string.Join(", ", Enum.GetNames<AuthModeEnum>())}.");
+        }
+
+        // If authentication mode is None, use the loopback address
+        if (parsedAuthMode == AuthModeEnum.None)
+        {
+            if (string.IsNullOrWhiteSpace(configuration[ApplicationBindAddressKey]))
+            {
+                logger.LogWarning($"Authentication mode is None, and the bind address is not configured. The adapter will listen only on {LoopbackBindAddr}.");
+            }
+            else if (configuration[ApplicationBindAddressKey] != LoopbackBindAddr)
+            {
+                logger.LogWarning($"Authentication mode is None, but the bind address is {configuration[ApplicationBindAddressKey]}. The adapter will listen only on {LoopbackBindAddr} instead.");
+            }
+
+            configuration[ApplicationBindAddressKey] = LoopbackBindAddr;
+        }
+        else if (string.IsNullOrWhiteSpace(configuration[ApplicationBindAddressKey]))
+        {
+            // If bind address is not set and authentication mode is not None, default to the wildcard address
+            configuration[ApplicationBindAddressKey] = WildcardBindAddr;
+        }
     }
 
     internal static IPAddress GetBindAddress(IConfiguration configuration)
